@@ -11,6 +11,10 @@ Dockerfile line (and the packages that pull it in, on Debian images). The scan *
 | `docker-scout-report` | In a job of its own after the scans: downloads the result artifacts, builds the comment and creates, updates or (when no image was scanned) deletes it. |
 | `pr-comment` | One comment per tag and pull request, created or updated in place, or deleted. Plain `curl` and `jq` (the runners have no `gh`). Used by `docker-scout-report`, usable on its own. |
 
+A comment is at most 65536 characters on GitHub. `pr-comment` cuts a longer text at a line, closes open `<details>` blocks and ends with
+a note that links to the run, whose job summaries hold the full reports. It sends the body from a file, because as one curl argument a
+large report fails with `Argument list too long`.
+
 The scout action keeps a single comment per workflow and command, so a matrix of images would overwrite its own
 comments; that is why the comment is built from the results of all images.
 
