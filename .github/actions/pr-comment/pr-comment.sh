@@ -28,9 +28,30 @@ if [ "$what" = "--delete" ]; then
     exit 0
 fi
 
-body="$(jq -Rs --arg marker "$marker" '{body: (. + "\n" + $marker)}' "$what")"
+# GitHub rejects a comment of more than 65536 characters. A longer text is cut at a line, open <details> blocks are closed and a
+# note says where the rest is. The body goes to curl from a file: as an argument it fails with "Argument list too long" above
+# about 128 KiB (the kernel limit for one argument), which a large report reaches.
+run_link=""
+if [ -n "${GITHUB_RUN_ID:-}" ]; then
+    run_link="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+fi
+body_file="$(mktemp)"
+trap 'rm -f "$body_file"' EXIT
+jq -Rs --arg marker "$marker" --arg run_link "$run_link" --argjson limit 65000 '
+    def count_of($re): [match($re; "g")] | length;
+    (if $run_link == "" then "_The text is longer than a comment can hold and was cut._"
+     else "_The text is longer than a comment can hold and was cut. The rest is in the [run](" + $run_link + ")._" end) as $note
+    | def cut($max):
+        if length <= $max then .
+        else (.[0:$max - 400] | sub("\n[^\n]*$"; "")) as $head
+            | $head
+              + ([range(0; ($head | count_of("<details>")) - ($head | count_of("</details>")))] | map("\n</details>") | join(""))
+              + "\n\n" + $note
+        end;
+    {body: (cut($limit - ($marker | length) - 1) + "\n" + $marker)}' "$what" > "$body_file"
+
 if [ -n "$id" ]; then
-    call -X PATCH "${api}/comments/${id}" -d "$body" > /dev/null
+    call -X PATCH -H "Content-Type: application/json" --data-binary "@${body_file}" "${api}/comments/${id}" > /dev/null
 else
-    call -X POST "${api}/${PR_NUMBER}/comments" -d "$body" > /dev/null
+    call -X POST -H "Content-Type: application/json" --data-binary "@${body_file}" "${api}/${PR_NUMBER}/comments" > /dev/null
 fi
