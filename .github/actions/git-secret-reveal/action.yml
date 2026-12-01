@@ -6,7 +6,9 @@ description: >-
 
 inputs:
   gpg-key:
-    description: "Armored GPG private key that can decrypt the repository's git-secret files"
+    description: >-
+      GPG private key that can decrypt the repository's git-secret files, ASCII armored or its base64 encoding (the
+      format crazy-max/ghaction-import-gpg accepted, so secrets set up for that action keep working)
     required: true
   gpg-passphrase:
     description: "Passphrase of the key, if it has one"
@@ -68,5 +70,13 @@ runs:
           echo "passphrase-file $GNUPGHOME/passphrase" >> "$GNUPGHOME/gpg.conf"
         fi
 
+        # A key that is not armored must be the base64 encoding of one; decode it, and fail clearly if it is neither.
+        if ! printf '%s' "$GPG_KEY" | grep -q -- '-----BEGIN PGP'; then
+          GPG_KEY="$(printf '%s' "$GPG_KEY" | base64 -d 2> /dev/null || true)"
+          if ! printf '%s' "$GPG_KEY" | grep -q -- '-----BEGIN PGP'; then
+            echo "::error::gpg-key is neither an armored GPG key nor the base64 encoding of one."
+            exit 1
+          fi
+        fi
         printf '%s\n' "$GPG_KEY" | gpg --batch --yes --import
         git secret reveal -f
