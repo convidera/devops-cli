@@ -111,6 +111,8 @@ test('lock files', () => {
     '"only-dev@1 || 2":', '  version "2.0.0"', url('only-dev'), '', 'orphan@1:', '  version "1.0.0"', ''].join('\n')
   const packages = parseYarn(yarn, () => ({ dependencies: { '@s/a': '^1.0.0' }, devDependencies: { tool: '^2.0.0' } }))
   assert.deepEqual(packages.map((p) => [p.name, p.version, p.dev]), [['@s/a', '1.1.0', false], ['shared', '1.0.0', false], ['tool', '2.0.0', true], ['only-dev', '2.0.0', true], ['orphan', '1.0.0', false]])
+  const isPublic = publicNpmFilter(['@s:registry=https://npm.example.test'])
+  assert.deepEqual(parseYarn(yarn, () => ({}), isPublic).filter((p) => p.lookup).map((p) => p.name), ['shared', 'tool', 'only-dev'])
 })
 
 test('only public packages are looked up, aliases by their real name', () => {
@@ -348,7 +350,7 @@ test('.NET: project files, central versions and packages.lock.json', () => {
   const project = '<Project><ItemGroup><!-- <PackageReference Include="No" Version="1" /> --><PackageReference Include="A" Version="1.2.3" /><PackageReference Include="B" /><PackageReference Include="C"><Version>[1.0,2.0)</Version><PrivateAssets>all</PrivateAssets></PackageReference></ItemGroup></Project>'
   const central = '<Project><ItemGroup><PackageVersion Include="b" Version="2.0.0" /></ItemGroup></Project>'
   assert.deepEqual(parseCsproj(project, 'src/App.csproj', central).map((p) => [p.name, p.version, p.dev]), [['A', '1.2.3', false], ['B', '2.0.0', false], ['C', '', true]])
-  assert.equal(parseCsproj(project, 'App.Tests.csproj')[0].dev, true)
+  for (const [name, dev] of Object.entries({ 'App.Tests': true, AppTests: true, Test: true, Contest: false, 'App.Latest': false })) assert.equal(parseCsproj(project, `src/${name}.csproj`)[0].dev, dev, name)
   const net8 = { A: { type: 'Direct', resolved: '1.0.0', dependencies: { deep: '1.0.0' } }, C: { type: 'Direct', resolved: '1.0.0', dependencies: { deep: '1.0.0', Analyzer: '1.0.0' } }, app: { type: 'Project' }, Deep: { type: 'Transitive', resolved: '1.0.0' }, Analyzer: { type: 'Transitive', resolved: '1.0.0' } }
   const lock = JSON.stringify({ dependencies: { 'net8.0': net8, 'net9.0': net8 } })
   assert.deepEqual(devOf(parseNugetLock(lock, [['src/App.csproj', project]])), { A: false, C: true, Deep: false, Analyzer: true })

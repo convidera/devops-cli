@@ -103,11 +103,11 @@ export function publicNpmFilter(npmrcs = [], yarnrcs = []) {
 
 /** `readManifest(dir)` returns the package.json of a workspace, relative to the lock file. */
 export function parseYarn(text, readManifest, isPublic = () => true) {
-  return text.includes('# yarn lockfile v1') ? parseYarn1(text, readManifest('.')) : parseYarnBerry(text, readManifest, isPublic)
+  return text.includes('# yarn lockfile v1') ? parseYarn1(text, readManifest('.'), isPublic) : parseYarnBerry(text, readManifest, isPublic)
 }
 
 /** Yarn 1. The lock file does not say what is a dev dependency, so the graph is walked from package.json. */
-function parseYarn1(text, manifest) {
+function parseYarn1(text, manifest, isPublic) {
   const entries = []
   const byDescriptor = new Map()
   let entry
@@ -137,7 +137,10 @@ function parseYarn1(text, manifest) {
   const production = from(manifest.dependencies, manifest.optionalDependencies)
   const development = from(manifest.devDependencies)
   // A package neither group reaches (a workspace) counts as delivered.
-  return entries.map((e) => npmPackage(e.name, e.version, development.has(e) && !production.has(e), publicNpmName(e.resolved)))
+  return entries.map((e) => {
+    const name = publicNpmName(e.resolved)
+    return npmPackage(e.name, e.version, development.has(e) && !production.has(e), name && isPublic(name) ? name : null)
+  })
 }
 
 function parseYarnBerry(text, readManifest, isPublic) {
@@ -275,7 +278,8 @@ export function parseGoMod(text) {
 // ---- .NET ------------------------------------------------------------------------------------------------------------
 
 const nugetPackage = (name, version, dev) => ({ name, version: version ?? '', license: null, dev, lookup: { system: 'nuget', name, version } })
-const isTestProject = (path) => /tests?\b/i.test(path.split('/').pop())
+/** App.Tests, test_app and AppTests, but not Contest or Latest. */
+const isTestProject = (path) => /(^|[._-])tests?([._-]|$)/i.test(path.split('/').pop()) || /[a-z0-9]Tests?\.csproj$/.test(path)
 
 /** `projects` are the project files next to the lock file: [path, content]. They say what is only used in development. */
 export function parseNugetLock(text, projects) {
