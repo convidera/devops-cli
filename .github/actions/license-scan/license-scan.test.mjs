@@ -379,7 +379,7 @@ test('license texts and PyPI metadata', async () => {
 })
 
 test('the action: own packages are skipped, includes must be scanned, direct-only files are noted', () => {
-  const own = `${example}\nfirst-party: ["x/*"]\n`
+  const own = example.replace('first-party: []', 'first-party: ["x/*"]')
   assert.equal(run(own, 'proprietary').status, 0)
   assert.match(run(example, 'MIT', { 'requirements.txt': '-r other.txt\n' }).stdout, /includes other\.txt, which is not scanned/)
   const project = '<Project><ItemGroup><PackageReference Include="x/own" Version="1.0.0" /></ItemGroup></Project>'
