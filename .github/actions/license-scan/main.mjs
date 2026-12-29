@@ -79,7 +79,7 @@ function parse(path, known) {
   const isPublic = () => publicNpmFilter(inherited('.npmrc'), inherited('.yarnrc.yml'))
   if (UNSUPPORTED.includes(file)) throw new UnsupportedLockfile('this file format is not scanned')
   if (file === 'composer.lock') return { packages: parseComposer(read(path)) }
-  if (file === 'package-lock.json') return { packages: parsePackageLock(read(path)) }
+  if (file === 'package-lock.json') return { packages: parsePackageLock(read(path), isPublic()) }
   if (file === 'yarn.lock') return { packages: parseYarn(read(path), readManifest, isPublic()) }
   if (file === 'pnpm-lock.yaml') return { packages: parsePnpm(read(path), isPublic()) }
   if (file === 'uv.lock') return { packages: parseUv(read(path)) }

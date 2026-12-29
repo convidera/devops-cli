@@ -66,15 +66,16 @@ const npmPackage = (name, version, dev, publicName, license = null) => ({
   ...(publicName ? { lookup: { system: 'npm', name: publicName, version } } : { note: notPublic('npm registry') }),
 })
 
-export function parsePackageLock(text) {
+export function parsePackageLock(text, isPublic = () => true) {
   const lock = JSON.parse(text)
   if (!lock.packages) throw new UnsupportedLockfile('package-lock.json of lockfileVersion 1 is not supported; run npm install with a current npm')
   return Object.entries(lock.packages)
     .filter(([path, p]) => path.includes('node_modules/') && !p.link)
-    .map(([path, p]) =>
+    .map(([path, p]) => {
+      const name = publicNpmName(p.resolved)
       // Not devOptional: such a package is also an optional dependency of a delivered one.
-      npmPackage(p.name ?? path.split('node_modules/').pop(), p.version, Boolean(p.dev), publicNpmName(p.resolved), normalizeLicense(p.license)),
-    )
+      return npmPackage(p.name ?? path.split('node_modules/').pop(), p.version, Boolean(p.dev), name && isPublic(name) ? name : null, normalizeLicense(p.license))
+    })
 }
 
 const unquote = (s) => s.replace(/^"|"$/g, '')

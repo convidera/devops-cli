@@ -402,6 +402,8 @@ test('the action: own packages are skipped, includes must be scanned, direct-onl
 test('the action: a nested lock file inherits the registry of the root', () => {
   const lock = '__metadata:\n  version: 8\n"@own/x@npm:1":\n  version: 1.0.0\n  resolution: "@own/x@npm:1.0.0"\n'
   const files = { '.npmrc': '@own:registry=https://npm.example.test/', 'packages/app/yarn.lock': lock, 'packages/app/package.json': '{}' }
+  const npm = JSON.stringify({ packages: { 'node_modules/@own/y': { version: '2.0.0', resolved: 'https://registry.npmjs.org/@own/y/-/y-2.0.0.tgz' } } })
+  assert.match(run(example, 'MIT', { ...files, 'web/package-lock.json': npm }).stdout, /@own\/y 2\.0\.0 .*not from the public npm registry/)
   assert.match(run(example, 'MIT', files).stdout, /@own\/x 1\.0\.0 .*not from the public npm registry/)
 })
 
