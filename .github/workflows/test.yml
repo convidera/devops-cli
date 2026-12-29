@@ -21,3 +21,7 @@ jobs:
 
       - name: Test
         run: go test ./...
+
+      # Node is preinstalled on the GitHub runners.
+      - name: Test the license scan
+        run: node --test .github/actions/license-scan/license-scan.test.mjs

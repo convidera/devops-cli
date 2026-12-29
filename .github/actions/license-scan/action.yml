@@ -1,0 +1,15 @@
+name: "License scan"
+description: >-
+  Checks the licenses of the dependencies (Composer, npm, Yarn, pnpm, uv, pip, Go, .NET) against the .github/licensing.yaml of the repository: company size
+  and revenue, delivery of the code, purchased licenses and exceptions. Needs a checkout. Installs nothing, needs no secret.
+  See docs/license-scan.md.
+
+inputs:
+  config:
+    description: "Path of the configuration file"
+    required: false
+    default: .github/licensing.yaml
+
+runs:
+  using: node24
+  main: main.mjs

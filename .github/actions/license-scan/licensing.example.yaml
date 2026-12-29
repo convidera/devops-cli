@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/convidera/devops-cli/main/.github/actions/license-scan/licensing.schema.json
+# License policy of this repository, read by the License scan job.
+# Reference: https://github.com/convidera/devops-cli/blob/main/docs/license-scan.md
+version: 1
+
+# Only compared with the limits in license terms, never printed. A rounded value on the right side of the limits is enough.
+# null = not known: a license that depends on it is reported as unresolved.
+company:
+  annual-revenue-usd: null # gross, including a controlling company and everything it controls
+  employees: null # all employees
+  developers: null # all developers of the company, not only those of this project
+  outside-funding-usd: null # outside capital ever received
+  public-sector: null # public body, government-funded organisation, university or school
+
+project:
+  commercial: true # includes paid client work
+  developers: null # developers on this project, compared with purchased seats
+  # distributed: others receive the code (client handover, browser code, app, on-premise)
+  # hosted: runs only on our servers, for outside users
+  # internal: used only by our own staff
+  delivery: distributed
+
+# denied: breaks the policy. unresolved: cannot be decided (missing fact, unknown license, no purchase recorded).
+fail-on: [denied, unresolved]
+
+# Commercial licenses you bought: packages, reference (invoice or contract), optional seats and expires. Never a license key.
+purchases: []
+
+# Own packages, * as wildcard: not checked, and their names are never sent to a public service.
+first-party: []
+
+# Reviewed packages that are allowed despite the policy: packages, reason, approved-by, optional expires.
+exceptions: []
