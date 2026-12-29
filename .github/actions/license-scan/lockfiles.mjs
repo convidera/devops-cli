@@ -82,20 +82,22 @@ const nameOf = (descriptor) => descriptor.slice(0, descriptor.indexOf('@', 1))
 
 /**
  * yarn.lock and pnpm-lock.yaml do not contain which registry a package comes from. `.npmrc` and `.yarnrc.yml` do: the name of
- * a package from another registry must not be sent to the public one.
+ * a package from another registry must not be sent to the public one. Both are inherited from parent directories: pass the
+ * contents from the root down, the nearest one wins.
  */
-export function publicNpmFilter(npmrc = '', yarnrc = '') {
+export function publicNpmFilter(npmrcs = [], yarnrcs = []) {
   const isPublic = (url) => /^https:\/\/registry\.(npmjs\.org|yarnpkg\.com)\/?$/.test(url)
   const scopes = new Map()
   let fallback = true
-  for (const line of npmrc.split(/\r?\n/)) {
+  for (const line of npmrcs.join('\n').split(/\r?\n/)) {
     const [, scope, url] = line.match(/^\s*(?:(@[^:\s]+):)?registry\s*=\s*"?([^"\s]+)/) ?? []
     if (scope) scopes.set(scope, isPublic(url))
     else if (url) fallback = isPublic(url)
   }
-  const config = yaml(yarnrc || '{}') ?? {}
-  if (config.npmRegistryServer) fallback = isPublic(config.npmRegistryServer)
-  for (const [scope, c] of Object.entries(config.npmScopes ?? {})) if (c?.npmRegistryServer) scopes.set(`@${scope}`, isPublic(c.npmRegistryServer))
+  for (const config of yarnrcs.map((text) => yaml(text || '{}') ?? {})) {
+    if (config.npmRegistryServer) fallback = isPublic(config.npmRegistryServer)
+    for (const [scope, c] of Object.entries(config.npmScopes ?? {})) if (c?.npmRegistryServer) scopes.set(`@${scope}`, isPublic(c.npmRegistryServer))
+  }
   return (name) => scopes.get(name.split('/')[0]) ?? fallback
 }
 
@@ -275,10 +277,28 @@ export function parseGoMod(text) {
 const nugetPackage = (name, version, dev) => ({ name, version: version ?? '', license: null, dev, lookup: { system: 'nuget', name, version } })
 const isTestProject = (path) => /tests?\b/i.test(path.split('/').pop())
 
-export function parseNugetLock(text, path) {
+/** `projects` are the project files next to the lock file: [path, content]. They say what is only used in development. */
+export function parseNugetLock(text, projects) {
+  const direct = projects.flatMap(([path, content]) => parseCsproj(content, path))
+  const isDev = (name) => {
+    const found = direct.filter((p) => p.name.toLowerCase() === name.toLowerCase())
+    return found.length > 0 && found.every((p) => p.dev)
+  }
+  const onlyTests = projects.length > 0 && projects.every(([path]) => isTestProject(path))
   const byKey = new Map()
-  for (const framework of Object.values(JSON.parse(text).dependencies ?? {}))
-    for (const [name, p] of Object.entries(framework)) if (p.type !== 'Project') byKey.set(`${name}@${p.resolved}`, nugetPackage(name, p.resolved, isTestProject(path)))
+  for (const framework of Object.values(JSON.parse(text).dependencies ?? {})) {
+    const entries = new Map(Object.entries(framework).map(([name, p]) => [name.toLowerCase(), { ...p, name }]))
+    const from = (roots) => reach(roots, (p) => Object.keys(p.dependencies ?? {}).map((name) => entries.get(name.toLowerCase())))
+    const roots = [...entries.values()].filter((p) => p.type !== 'Transitive' && p.type !== 'CentralTransitive')
+    const production = from(roots.filter((p) => !onlyTests && !isDev(p.name)))
+    const development = from(roots.filter((p) => onlyTests || isDev(p.name)))
+    for (const p of entries.values()) {
+      if (p.type === 'Project') continue
+      const key = `${p.name}@${p.resolved}`
+      const dev = development.has(p) && !production.has(p) && (byKey.get(key)?.dev ?? true)
+      byKey.set(key, nugetPackage(p.name, p.resolved, dev))
+    }
+  }
   return [...byKey.values()]
 }
 

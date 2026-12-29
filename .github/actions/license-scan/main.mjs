@@ -64,7 +64,8 @@ function parse(path, known) {
   const dir = dirname(path)
   const file = basename(path)
   const readManifest = (workspace) => JSON.parse(readIfExists(join(dir, workspace, 'package.json')) || '{}')
-  const isPublic = () => publicNpmFilter(readIfExists(join(dir, '.npmrc')), readIfExists(join(dir, '.yarnrc.yml')))
+  const inherited = (name) => ['.', ...dir.split('/').map((_, i, parts) => join(...parts.slice(0, i + 1)))].map((d) => readIfExists(join(d, name)))
+  const isPublic = () => publicNpmFilter(inherited('.npmrc'), inherited('.yarnrc.yml'))
   if (UNSUPPORTED.includes(file)) throw new UnsupportedLockfile('this file format is not scanned')
   if (file === 'composer.lock') return { packages: parseComposer(read(path)) }
   if (file === 'package-lock.json') return { packages: parsePackageLock(read(path)) }
@@ -72,7 +73,10 @@ function parse(path, known) {
   if (file === 'pnpm-lock.yaml') return { packages: parsePnpm(read(path), isPublic()) }
   if (file === 'uv.lock') return { packages: parseUv(read(path)) }
   if (file === 'go.mod') return { packages: parseGoMod(read(path)) }
-  if (file === 'packages.lock.json') return { packages: parseNugetLock(read(path), path) }
+  if (file === 'packages.lock.json') {
+    const projects = [...known].filter((p) => p.endsWith('.csproj') && dirname(p) === dir)
+    return { packages: parseNugetLock(read(path), projects.map((p) => [p, read(p)])) }
+  }
   if (file.endsWith('.csproj') && !known.has(join(dir, 'packages.lock.json'))) {
     const central = findUp(known, path, ['Directory.Packages.props'])
     const packages = parseCsproj(read(path), path, central ? read(central) : '')

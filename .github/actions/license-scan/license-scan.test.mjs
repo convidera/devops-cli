@@ -92,6 +92,7 @@ test('the policy schema rejects typos, wrong types and missing keys', () => {
   assert.equal(validate({ ...policy, 'fail-on': ['deny'] }, schema).length, 1)
   assert.equal(validate({ ...policy, company: { ...unknown, employees: '12' } }, schema).length, 1)
   assert.equal(validate({ ...policy, company: {} }, schema).length, 5)
+  for (const bad of [NaN, Infinity]) assert.equal(validate({ ...policy, company: { ...unknown, 'annual-revenue-usd': bad } }, schema).length, 1)
   assert.equal(validate({ ...policy, purchases: [{ packages: ['x'], reference: ' ', expires: 'soon' }] }, schema).length, 2)
   for (const [expires, errors] of [['2026-99-99', 1], ['2026-02-30', 1], ['2026-02-28', 0]])
     assert.equal(validate({ ...policy, purchases: [{ packages: ['x'], reference: 'r', expires }] }, schema).length, errors, expires)
@@ -242,16 +243,17 @@ test('Yarn 2+: workspaces, dev dependencies, aliases and private scopes', () => 
   resolution: "@own/x@npm:1.0.0"
 `
   const manifests = { '.': { dependencies: { lib: 'workspace:*' }, devDependencies: { tool: '^1.0.0' } }, 'packages/lib': { dependencies: { shared: '^2.0.0' } } }
-  const isPublic = publicNpmFilter('', 'npmScopes:\n  own:\n    npmRegistryServer: https://npm.example.test\n')
+  const isPublic = publicNpmFilter([], ['npmScopes:\n  own:\n    npmRegistryServer: https://npm.example.test\n'])
   const packages = parseYarn(lock, (dir) => manifests[dir], isPublic)
   assert.deepEqual(devOf(packages), { tool: true, deep: true, shared: false, '@own/x': false })
   assert.deepEqual(packages.filter((p) => !p.lookup).map((p) => p.name), ['@own/x'])
 })
 
 test('private npm registries are read from .npmrc', () => {
-  const isPublic = publicNpmFilter('@own:registry=https://npm.example.test/\n//npm.example.test/:_authToken=x')
+  const isPublic = publicNpmFilter(['@own:registry=https://npm.example.test/\n//npm.example.test/:_authToken=x', ''])
   assert.deepEqual([isPublic('@own/a'), isPublic('vue')], [false, true])
-  assert.equal(publicNpmFilter('registry=https://npm.example.test')('vue'), false)
+  assert.equal(publicNpmFilter(['registry=https://npm.example.test'])('vue'), false)
+  assert.equal(publicNpmFilter(['registry=https://npm.example.test', 'registry=https://registry.npmjs.org/'])('vue'), true)
 })
 
 test('pnpm: importers, peers and aliases', () => {
@@ -347,8 +349,11 @@ test('.NET: project files, central versions and packages.lock.json', () => {
   const central = '<Project><ItemGroup><PackageVersion Include="b" Version="2.0.0" /></ItemGroup></Project>'
   assert.deepEqual(parseCsproj(project, 'src/App.csproj', central).map((p) => [p.name, p.version, p.dev]), [['A', '1.2.3', false], ['B', '2.0.0', false], ['C', '', true]])
   assert.equal(parseCsproj(project, 'App.Tests.csproj')[0].dev, true)
-  const lock = { dependencies: { 'net8.0': { A: { type: 'Direct', resolved: '1.0.0' }, app: { type: 'Project' } }, 'net9.0': { A: { type: 'Transitive', resolved: '1.0.0' } } } }
-  assert.deepEqual(parseNugetLock(JSON.stringify(lock), 'src/packages.lock.json').map((p) => p.name), ['A'])
+  const net8 = { A: { type: 'Direct', resolved: '1.0.0', dependencies: { deep: '1.0.0' } }, C: { type: 'Direct', resolved: '1.0.0', dependencies: { deep: '1.0.0', Analyzer: '1.0.0' } }, app: { type: 'Project' }, Deep: { type: 'Transitive', resolved: '1.0.0' }, Analyzer: { type: 'Transitive', resolved: '1.0.0' } }
+  const lock = JSON.stringify({ dependencies: { 'net8.0': net8, 'net9.0': net8 } })
+  assert.deepEqual(devOf(parseNugetLock(lock, [['src/App.csproj', project]])), { A: false, C: true, Deep: false, Analyzer: true })
+  assert.deepEqual(devOf(parseNugetLock(lock, [])), { A: false, C: false, Deep: false, Analyzer: false })
+  assert.ok(parseNugetLock(lock, [['App.Tests.csproj', project]]).every((p) => p.dev))
 })
 
 test('license texts and PyPI metadata', async () => {
@@ -385,4 +390,10 @@ test('the action: own packages are skipped, includes must be scanned, direct-onl
   const project = '<Project><ItemGroup><PackageReference Include="x/own" Version="1.0.0" /></ItemGroup></Project>'
   assert.match(run(own, 'MIT', { 'App.csproj': project }).stdout, /^::notice .*App\.csproj lists only direct dependencies/m)
   assert.match(run(example, 'MIT', { 'pyproject.toml': '[project]\nname = "a"\ndependencies = ["b"]\n' }).stdout, /file=pyproject\.toml.*no lock file/)
+})
+
+test('the action: a nested lock file inherits the registry of the root', () => {
+  const lock = '__metadata:\n  version: 8\n"@own/x@npm:1":\n  version: 1.0.0\n  resolution: "@own/x@npm:1.0.0"\n'
+  const files = { '.npmrc': '@own:registry=https://npm.example.test/', 'packages/app/yarn.lock': lock, 'packages/app/package.json': '{}' }
+  assert.match(run(example, 'MIT', files).stdout, /@own\/x 1\.0\.0 .*not from the public npm registry/)
 })

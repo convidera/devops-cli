@@ -9,7 +9,8 @@ const worst = (a, b) => (RANK[b.status] > RANK[a.status] ? b : a)
 /** Validates against the JSON schema keywords licensing.schema.json uses. Returns the list of errors. */
 export function validate(value, schema, path = 'policy') {
   const errors = []
-  const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v)
+  // YAML allows .nan and .inf, which are no valid numbers here.
+  const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v === 'number' && !Number.isFinite(v) ? 'not a number' : typeof v)
   const types = schema.type ? [schema.type].flat() : []
   const matches = (t) => t === typeOf(value) || (t === 'integer' && Number.isInteger(value))
   if (types.length && !types.some(matches)) return [`${path}: must be ${types.join(' or ')}`]
