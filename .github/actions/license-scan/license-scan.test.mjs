@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { parseComposer, parseCsproj, parseGoMod, parseNugetLock, parsePackageLock, parsePnpm, parseRequirements, parseUv, parseYarn, publicNpmFilter, publicNpmName } from './lockfiles.mjs'
+import { coversProject, parseComposer, parseCsproj, parseGoMod, parseNugetLock, parsePackageLock, parsePnpm, parseRequirements, parseUv, parseYarn, publicNpmFilter, publicNpmName } from './lockfiles.mjs'
 import { aliasOf, createPolicy, evaluateExpression, validate } from './policy.mjs'
 import { createLookup, pypiLicense } from './registries.mjs'
 
@@ -174,7 +174,8 @@ test('the action: a manifest without a lock file is unresolved', () => {
   const missing = run(example, 'MIT', { 'web/package.json': manifest })
   assert.equal(missing.status, 1)
   assert.match(missing.stdout, /file=web\/package\.json.*no lock file/)
-  const workspace = { 'web/package.json': manifest, 'package-lock.json': '{"packages":{}}' }
+  assert.equal(run(example, 'MIT', { 'web/package.json': manifest, 'package-lock.json': '{"packages":{}}' }).status, 1)
+  const workspace = { 'web/package.json': manifest, 'package-lock.json': '{"packages":{"web":{}}}' }
   assert.equal(run(example, 'MIT', workspace).status, 0)
   assert.equal(run(example, 'MIT', { 'web/package.json': '{}', 'lib/composer.json': '{"require":{"php":"^8"}}' }).status, 0)
 })
@@ -402,4 +403,18 @@ test('the action: a nested lock file inherits the registry of the root', () => {
   const lock = '__metadata:\n  version: 8\n"@own/x@npm:1":\n  version: 1.0.0\n  resolution: "@own/x@npm:1.0.0"\n'
   const files = { '.npmrc': '@own:registry=https://npm.example.test/', 'packages/app/yarn.lock': lock, 'packages/app/package.json': '{}' }
   assert.match(run(example, 'MIT', files).stdout, /@own\/x 1\.0\.0 .*not from the public npm registry/)
+})
+
+test('a lock file of a parent directory covers only the projects it lists', () => {
+  const covers = (file, text, manifest = {}) => ['packages/a', 'other/a'].map((dir) => coversProject(file, text, dir, () => manifest))
+  const yes = [true, false]
+  assert.deepEqual(covers('package-lock.json', '{"packages":{"packages/a":{}}}'), yes)
+  assert.deepEqual(covers('pnpm-lock.yaml', 'importers:\n  packages/a: {}\n'), yes)
+  assert.deepEqual(covers('yarn.lock', '__metadata:\n  version: 8\n"a@workspace:packages/a":\n  resolution: "a@workspace:packages/a"\n'), yes)
+  assert.deepEqual(covers('yarn.lock', '# yarn lockfile v1\n', { workspaces: ['packages/*'] }), yes)
+  assert.deepEqual(covers('yarn.lock', '# yarn lockfile v1\n', { workspaces: { packages: ['./packages/**'] } }), yes)
+  assert.deepEqual(covers('yarn.lock', '# yarn lockfile v1\n'), [false, false])
+  assert.deepEqual(covers('uv.lock', '[[package]]\nname = "a"\nsource = { editable = "packages/a" }\n'), yes)
+  assert.deepEqual(covers('composer.lock', '{"packages":[{"name":"x/a","dist":{"type":"path","url":"./packages/a"}}]}'), yes)
+  assert.deepEqual(covers('requirements.txt', 'a==1'), [false, false])
 })

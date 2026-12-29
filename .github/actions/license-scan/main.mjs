@@ -1,9 +1,10 @@
 // License scan: the dependencies of the repository against its .github/licensing.yaml.
 // In CI an action (action.yml); locally `node <devops-cli>/.github/actions/license-scan/main.mjs` in the repository root.
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import {
   UnsupportedLockfile,
+  coversProject,
   manifestDependencies,
   parseComposer,
   parseCsproj,
@@ -50,12 +51,22 @@ function findUp(known, path, names) {
   }
 }
 
-/** Manifests with dependencies but no lock file next to them or above them (the root of a workspace). */
+/** Manifests with dependencies that no lock file covers: neither one next to them nor one of a parent that lists them. */
 function findUnlocked(files) {
   const known = new Set(files)
+  const covers = (path, names) => {
+    const own = dirname(path)
+    if (names.some((name) => known.has(join(own, name)))) return true
+    for (let dir = own; dir !== '.'; ) {
+      dir = dirname(dir)
+      const readManifest = () => JSON.parse(readIfExists(join(dir, 'package.json')) || '{}')
+      if (names.some((name) => known.has(join(dir, name)) && coversProject(name, read(join(dir, name)), relative(dir, own), readManifest))) return true
+    }
+    return false
+  }
   return files.filter((path) => {
     const names = LOCKFILES_OF[basename(path)]
-    return names && !findUp(known, path, names) && manifestDependencies(basename(path), read(path)).length > 0
+    return names && manifestDependencies(basename(path), read(path)).length > 0 && !covers(path, names)
   })
 }
 
@@ -126,7 +137,7 @@ async function main() {
   const overrides = policy.project['delivery-by-lockfile'] ?? {}
 
   const unresolvedFile = (path, reason) => ({ path, name: '(whole file)', version: '', license: '', status: 'unresolved', reason })
-  const findings = findUnlocked(files).map((path) => unresolvedFile(path, 'it has dependencies but no lock file'))
+  const findings = findUnlocked(files).map((path) => unresolvedFile(path, 'it has dependencies but no lock file covers it'))
   const notices = new Set()
   const rows = []
   for (const path of files) {

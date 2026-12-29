@@ -348,3 +348,32 @@ export function manifestDependencies(file, text) {
   if (file === 'composer.json') return Object.keys({ ...m.require, ...m['require-dev'] }).filter((name) => name.includes('/'))
   return Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.optionalDependencies })
 }
+
+/**
+ * Whether a lock file of a parent directory includes the project in `dir` (relative to the lock file), as a workspace or a path
+ * dependency. `readManifest()` returns the package.json next to the lock file.
+ */
+export function coversProject(file, text, dir, readManifest) {
+  const same = (path) => typeof path === 'string' && path.replace(/^\.\//, '').replace(/\/$/, '') === dir
+  switch (file) {
+    case 'package-lock.json':
+      return Object.hasOwn(JSON.parse(text).packages ?? {}, dir)
+    case 'pnpm-lock.yaml':
+      return Object.hasOwn(yaml(text).importers ?? {}, dir)
+    case 'yarn.lock': {
+      if (!text.includes('# yarn lockfile v1')) return text.includes(`@workspace:${dir}"`)
+      const { workspaces } = readManifest()
+      const globs = Array.isArray(workspaces) ? workspaces : (workspaces?.packages ?? [])
+      const toRegExp = (glob) => new RegExp(`^${glob.replace(/^\.\//, '').replace(/\/$/, '').split(/(\*\*|\*)/).map((s) => ({ '**': '.*', '*': '[^/]*' })[s] ?? s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('')}$`)
+      return globs.some((glob) => toRegExp(glob).test(dir))
+    }
+    case 'uv.lock':
+      return (toml.parse(text).package ?? []).some((p) => Object.values(p.source ?? {}).some(same))
+    case 'composer.lock': {
+      const lock = JSON.parse(text)
+      return [...(lock.packages ?? []), ...(lock['packages-dev'] ?? [])].some((p) => p.dist?.type === 'path' && same(p.dist.url))
+    }
+    default:
+      return false
+  }
+}

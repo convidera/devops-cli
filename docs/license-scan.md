@@ -19,7 +19,7 @@ It installs nothing and needs no secret. It is a technical check, not legal advi
 
 - A requirements file that is not compiled (`uv pip compile`, `pip-compile`) and a `*.csproj` list only direct dependencies. The job says so in a notice; use a lock file to have everything checked. Without a pinned version, the license of the latest release counts.
 - Development dependencies are known for Composer, npm, Yarn, pnpm and uv. For pip the file name decides (`requirements-dev.txt`, `-test`, `-lint`, `-docs`), for .NET a test project or `PrivateAssets="all"`. Go modules all count as delivered.
-- Reported as unresolved: Poetry, PDM, Pipenv, Conda, Bun, Cargo and Bundler files, `npm-shrinkwrap.json`, and a manifest with dependencies but no lock file.
+- Reported as unresolved: Poetry, PDM, Pipenv, Conda, Bun, Cargo and Bundler files, `npm-shrinkwrap.json`, and a manifest with dependencies that no lock file covers. The lock file of a parent directory counts only if it lists the project (workspace or path dependency). Exclude test fixtures with `ignore-paths`.
 
 **Names of private packages.** The names and versions of packages are sent to the public services above. Never sent: packages in `first-party`, packages the file shows to come from another registry, git or a path, npm scopes with another registry in `.npmrc` or `.yarnrc.yml`, and Go modules of the same GitHub owner. List other private packages (Go modules of another owner, NuGet feeds) in `first-party`.
 
