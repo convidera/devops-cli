@@ -296,7 +296,7 @@ func TestDiscoverModulesSkipsIgnoredAndNestedRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeModule(t, root, "services/api")   // normal monorepo module
-	writeModule(t, root, "targets/t-rax2") // gitignored checkout of another repo
+	writeModule(t, root, "targets/other-repo") // gitignored checkout of another repo
 	writeModule(t, root, "vendor/lib")     // nested repository, not ignored
 	gitInit(t, filepath.Join(root, "vendor", "lib"))
 	t.Chdir(root)
@@ -382,7 +382,7 @@ func TestDiscoveryRulesMatch(t *testing.T) {
 		{pattern: "*/fixtures"},
 	}
 	for dir, want := range map[string]ruleResult{
-		"targets/t-rax2":       ruleExclude,
+		"targets/other-repo":       ruleExclude,
 		"targets/keep/app":     ruleInclude,
 		"services/fixtures/db": ruleExclude,
 		"services/api":         ruleNone,

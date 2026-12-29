@@ -17,7 +17,9 @@ a workflow with `on.pull_request.paths` (`.gitsecret/**`, `**/*.secret`).
   secret-changes:
     needs: changes
     if: needs.changes.outputs.secrets == 'true' || needs.changes.outputs.workflow == 'true'
-    uses: convidera/devops-cli/.github/workflows/secret-changes.yml@v0.2.4
+    uses: convidera/devops-cli/.github/workflows/secret-changes.yml@v0.8.0
+    with:
+      runner: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
@@ -27,7 +29,7 @@ a workflow with `on.pull_request.paths` (`.gitsecret/**`, `**/*.secret`).
 
 | Input / secret | Default | Meaning |
 |---|---|---|
-| `runner` | `gha-runners-convidera-xs` | `runs-on` label |
+| `runner` | required | `runs-on` label. The job decrypts the secrets on this runner, so choose it deliberately. It had a default before v0.8.0 |
 | `secrets-dir` | `.gitsecret` | git-secret store directory (`SECRETS_DIR`) |
 | `secrets-extension` | `.secret` | Extension of the encrypted files, with the leading dot (`SECRETS_EXTENSION`) |
 | `comment-tag` | `secret-changes` | Tag of the PR comment; use a different one per call |
@@ -45,6 +47,7 @@ files of that store (Not verified: whether one key serves both stores; pass a di
     if: needs.changes.outputs.agent-secrets == 'true'
     uses: convidera/devops-cli/.github/workflows/secret-changes.yml@<release>
     with:
+      runner: ubuntu-latest
       secrets-dir: .agent-secrets
       secrets-extension: .agent.secret
       comment-tag: secret-changes-agent
@@ -57,5 +60,5 @@ files of that store (Not verified: whether one key serves both stores; pass a di
 
 ## Versions
 
-Callers pin a release tag (`@v0.2.4`, bumped by Renovate). A change to the workflow is released with the next
+Callers pin a release tag (`@v0.8.0`, bumped by Renovate). A change to the workflow is released with the next
 devops-cli release; test it first on a PR in a consuming repo with `@<branch>`.

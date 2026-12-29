@@ -1,7 +1,7 @@
 name: Copilot Code Review Setup
 
 # Runner for Copilot code review. Without this file, Copilot code review falls back to
-# copilot-setup-steps.yml, i.e. onto the gha-runners-convidera-copilot scale set with the
+# copilot-setup-steps.yml, i.e. onto a self-hosted agent runner with the
 # full agent bootstrap (Docker stack), which a review does not need. Like
 # copilot-setup-steps.yml it is read from the default branch, must stay a single job
 # with this id, and is never a required check, so native `paths:` is fine here.
