@@ -338,6 +338,10 @@ test('requirements files', () => {
   assert.equal(r.packages[4].lookup, undefined)
   assert.deepEqual([r.includes, r.complete], [['base.txt'], true])
   assert.equal(parseRequirements('a==1\n').complete, false)
+  const sources = parseRequirements('-e .\n-e ./lib[x]\n../shared\n-e git+https://github.com/a/tool.git@main#egg=tool\nhttps://example.test/dist/pkg-1.0.whl\n./wheels/own-1.0.whl\nname @ https://example.test/x.zip\n')
+  assert.deepEqual(sources.packages.map((p) => [p.name, p.lookup]), [['tool', undefined], ['pkg-1.0.whl', undefined], ['own-1.0.whl', undefined], ['name', undefined]])
+  for (const option of ['--no-index', '-f ./wheels', '--find-links=https://files.example.test', '-i https://pypi.example.test/simple']) assert.equal(parseRequirements(`${option}\na==1\n`).packages[0].lookup, undefined, option)
+  assert.ok(parseRequirements('-f https://download.pytorch.org/whl/torch_stable.html\na==1\n').packages[0].lookup)
   assert.equal(parseRequirements('--extra-index-url https://pypi.example.test/simple\na==1\n').packages[0].lookup, undefined)
 })
 

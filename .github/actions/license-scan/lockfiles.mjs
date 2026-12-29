@@ -240,16 +240,27 @@ export function parseUv(text) {
 export function parseRequirements(text, dev = false) {
   const lines = text.replace(/\\\r?\n/g, ' ').split(/\r?\n/)
   const options = lines.map((l) => l.trim()).filter((l) => l.startsWith('-'))
-  const otherIndex = options.some((l) => /^(-i|--index-url|--extra-index-url)[\s=]/.test(l) && !isPypi(l.replace(/^\S+?[\s=]+/, '')))
+  const otherIndex = options.some((l) => {
+    const [, option, value] = l.match(/^(--?[a-z-]+)[\s=]*(.*)$/) ?? []
+    return option === '--no-index' || (['-i', '--index-url', '--extra-index-url', '-f', '--find-links'].includes(option) && !isPypi(value))
+  })
   const includes = options.map((l) => l.match(/^(?:-r|--requirement)[\s=]*(\S+)/)?.[1]).filter(Boolean)
   const packages = []
   for (const line of lines) {
-    const spec = line.replace(/(^|\s)#.*$/, '').trim()
+    const spec = line.replace(/(^|\s)#.*$/, '').trim().replace(/^(-e|--editable)[\s=]+/, '')
     if (!spec || spec.startsWith('-')) continue
+    // A directory is own code. An archive or a URL is not from PyPI, whatever its name.
+    const isFile = /\.(whl|zip|tar\.\w+|tgz)([#?;\s]|$)/.test(spec)
+    if (/^(file:|\.{0,2}\/|\.{1,2}(\[|$))/.test(spec) && !isFile) continue
+    if (/^[a-z+]+:|^[^\s@;=<>~!]*\//i.test(spec)) {
+      packages.push(pypiPackage(spec.match(/#(?:.*&)?egg=([\w.-]+)/)?.[1] ?? spec.split(/[\s;#?]/)[0].split('/').pop(), '', dev, false))
+      continue
+    }
     const [, name, rest] = spec.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)$/) ?? [null, spec, '@']
     const version = rest.match(/^===?\s*([^\s;,*]+)(?=\s|;|$)/)?.[1]
     packages.push(pypiPackage(name, version, dev, !rest.startsWith('@') && !otherIndex))
   }
+  // With one hash pip demands the hash of every package, transitive ones included.
   return { packages, includes, complete: /^\s*# via\b/m.test(text) || /--hash=/.test(text) || !packages.length }
 }
 
