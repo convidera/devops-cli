@@ -2,7 +2,7 @@
 // In CI an action (action.yml); locally `node <devops-cli>/.github/actions/license-scan/main.mjs` in the repository root.
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { normalizeLicense, parseComposer, parsePackageLock, parseYarn, publicNpmName } from './lockfiles.mjs'
+import { UnsupportedLockfile, normalizeLicense, parseComposer, parsePackageLock, parseYarn, publicNpmName } from './lockfiles.mjs'
 import { createPolicy, validate } from './policy.mjs'
 import { CORE_SCHEMA, load } from './third_party/js-yaml/js-yaml.mjs'
 
@@ -107,13 +107,19 @@ async function main() {
     findings.push({ path, name: '(whole file)', version: '', license: '', status: 'unresolved', reason: 'it has dependencies but no lock file' })
   const rows = []
   for (const path of lockfiles) {
+    const skip = (reason) => findings.push({ path, name: '(whole file)', version: '', license: '', status: 'unresolved', reason })
     if (UNSUPPORTED.includes(basename(path))) {
-      findings.push({ path, name: '(whole file)', version: '', license: '', status: 'unresolved', reason: 'this lock file format is not scanned' })
+      skip('this lock file format is not scanned')
       continue
     }
-    const packages = parse(path)
-    scanned.push(...packages)
-    rows.push({ path, packages, delivery: overrides[path] ?? policy.project.delivery })
+    try {
+      const packages = parse(path)
+      scanned.push(...packages)
+      rows.push({ path, packages, delivery: overrides[path] ?? policy.project.delivery })
+    } catch (e) {
+      if (!(e instanceof UnsupportedLockfile)) throw e
+      skip(e.message)
+    }
   }
   await addNpmLicenses(scanned)
   for (const { path, packages, delivery } of rows)

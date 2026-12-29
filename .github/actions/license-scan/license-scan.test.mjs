@@ -59,6 +59,7 @@ test('company thresholds decide the PrimeUI community license', () => {
     assert.equal(status(prime, { company: { ...small, [fact]: null } }), 'unresolved', `${fact} missing`)
   }
   assert.equal(status({ name: 'primevue', license: 'MIT' }, { company: unknown }), 'allowed') // PrimeVue 4
+  assert.equal(status({ name: 'primevue', license: 'Foo-1.0' }), 'unresolved') // new terms, not the known ones
 })
 
 test('purchases: seats and expiry; vendor terms beat the declared license', () => {
@@ -98,8 +99,8 @@ test('lock files', () => {
   const composer = parseComposer(JSON.stringify({ packages: [{ name: 'a/a', version: '1', license: ['MIT', 'GPL-2.0-only'] }], 'packages-dev': [{ name: 'b/b', version: '2' }] }))
   assert.deepEqual(composer.map((p) => [p.license, p.dev]), [['(MIT) OR (GPL-2.0-only)', false], [null, true]])
 
-  const npm = parsePackageLock(JSON.stringify({ packages: { '': {}, 'node_modules/@s/a': { version: '1', license: 'MIT' }, 'node_modules/x/node_modules/b': { version: '2', dev: true }, 'node_modules/w': { link: true } } }))
-  assert.deepEqual(npm.map((p) => [p.name, p.dev]), [['@s/a', false], ['b', true]])
+  const npm = parsePackageLock(JSON.stringify({ packages: { '': {}, 'node_modules/@s/a': { version: '1', license: 'MIT' }, 'node_modules/x/node_modules/b': { version: '2', dev: true }, 'node_modules/w': { link: true }, 'node_modules/o': { devOptional: true } } }))
+  assert.deepEqual(npm.map((p) => [p.name, p.dev]), [['@s/a', false], ['b', true], ['o', false]])
 
   const url = (n) => `  resolved "https://registry.yarnpkg.com/${n}/-/x-1.0.0.tgz#abc"`
   const yarn = ['# yarn lockfile v1', '', '"@s/a@^1.0.0", "@s/a@^1.1.0":', '  version "1.1.0"', url('@s/a'), '  dependencies:', '    shared "^1.0.0"', '',
@@ -172,6 +173,14 @@ test('the action: a manifest without a lock file is unresolved', () => {
   const workspace = { 'web/package.json': manifest, 'package-lock.json': '{"packages":{}}' }
   assert.equal(run(example, 'MIT', workspace).status, 0)
   assert.equal(run(example, 'MIT', { 'web/package.json': '{}', 'lib/composer.json': '{"require":{"php":"^8"}}' }).status, 0)
+})
+
+test('the action: an unsupported version of a lock file follows fail-on', () => {
+  const files = { 'yarn.lock': '__metadata:\n  version: 8\n', 'package.json': '{}', 'old/package-lock.json': '{"lockfileVersion":1}' }
+  const strict = run(example, 'MIT', files)
+  assert.equal(strict.status, 1)
+  assert.equal(strict.stdout.match(/^::error /gm).length, 2)
+  assert.equal(run(example.replace('[denied, unresolved]', '[denied]'), 'MIT', files).status, 0)
 })
 
 test('the action: paths cannot break out of the annotation', { skip: process.platform === 'win32' }, () => {

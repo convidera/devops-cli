@@ -138,8 +138,7 @@ export function createPolicy(policy, catalog, today) {
     }
 
     const spdx = pkg.license ? evaluateExpression(pkg.license, judgeId(delivery, pkg.dev)) : null
-    const known = spdx && !spdx.reason.startsWith('unknown license')
-    const terms = catalog.vendorTerms.find((t) => t.packages.some((p) => globMatch(p, pkg.name)) && !(t.onlyWithoutSpdxLicense && known))
+    const terms = catalog.vendorTerms.find((t) => t.packages.some((p) => globMatch(p, pkg.name)) && !(t.onlyWithoutSpdxLicense && spdx))
     const rated = terms
       ? judgeVendor(terms)
       : (spdx ?? result('unresolved', pkg.note ?? (pkg.license ? `license is not an SPDX expression: ${pkg.license}` : 'no license declared')))

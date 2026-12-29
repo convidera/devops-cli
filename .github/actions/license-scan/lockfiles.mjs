@@ -1,5 +1,8 @@
 // Reads the packages of a lock file. Nothing is installed and no package code runs.
 
+/** A lock file format the scan cannot read. */
+export class UnsupportedLockfile extends Error {}
+
 /** npm and Composer allow a string, an object and a list; a list means a choice. */
 export function normalizeLicense(value) {
   if (Array.isArray(value)) {
@@ -18,14 +21,15 @@ export function parseComposer(text) {
 
 export function parsePackageLock(text) {
   const lock = JSON.parse(text)
-  if (!lock.packages) throw new Error('package-lock.json of lockfileVersion 1 is not supported; run npm install with a current npm')
+  if (!lock.packages) throw new UnsupportedLockfile('package-lock.json of lockfileVersion 1 is not supported; run npm install with a current npm')
   return Object.entries(lock.packages)
     .filter(([path, p]) => path.includes('node_modules/') && !p.link)
     .map(([path, p]) => ({
       name: p.name ?? path.split('node_modules/').pop(),
       version: p.version,
       license: normalizeLicense(p.license),
-      dev: Boolean(p.dev || p.devOptional),
+      // Not devOptional: such a package is also an optional dependency of a delivered one.
+      dev: Boolean(p.dev),
       resolved: p.resolved,
     }))
 }
@@ -35,7 +39,7 @@ const nameOf = (descriptor) => descriptor.slice(0, descriptor.indexOf('@', 1))
 
 /** Yarn 1. The lock file does not say what is a dev dependency, so the graph is walked from package.json. */
 export function parseYarn(text, manifestText) {
-  if (!text.includes('# yarn lockfile v1')) throw new Error('only yarn.lock of Yarn 1 is supported')
+  if (!text.includes('# yarn lockfile v1')) throw new UnsupportedLockfile('only yarn.lock of Yarn 1 is supported')
   const manifest = JSON.parse(manifestText)
   const entries = []
   const byDescriptor = new Map()
