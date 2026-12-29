@@ -24,7 +24,7 @@ Build each image **with `load: true`** (the scan reads it from the local daemon)
 
 ```yaml
   image-scan:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +55,7 @@ Build each image **with `load: true`** (the scan reads it from the local daemon)
   scout-report:
     needs: [changes, image-scan]
     if: always() && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write

@@ -1,6 +1,6 @@
 # Make a project agent-ready
 
-You are preparing a project (usually Docker Compose; see "Host-only projects" for ML/Python and other projects without compose) so coding agents with docker access can start it, test it and click through it without help or workarounds. Human developers must see no change. Open one PR with the changes. example-app (convidera/example-app: `.devops/agents.yaml`, `.devops/agents/bootstrap.sh`, `AGENTS.md`) is the reference implementation.
+You are preparing a project (usually Docker Compose; see "Host-only projects" for ML/Python and other projects without compose) so coding agents with docker access can start it, test it and click through it without help or workarounds. Human developers must see no change. Open one PR with the changes.
 
 The `devops` CLI that runs all of this lives in [convidera/devops-cli](https://github.com/convidera/devops-cli) (this repo). It is a separate binary installed on the runner image and on developer machines, never vendored into your project. See "The `devops` CLI" below.
 
@@ -18,7 +18,7 @@ Design for exactly this environment; don't try to change it from the project.
 | devops CLI | Built from [convidera/devops-cli](https://github.com/convidera/devops-cli), **v0.4.0+** (agent mode since v0.0.10, the built-ins below since v0.1.0, per-module `test`/`lint` in `doctor` and `init --trace` since v0.2.0, module discovery skips git-ignored directories and nested repositories since v0.4.0), on `PATH` on runners. With `CLAUDECODE=1`/`DEVOPS_AGENT=1` it only runs `devops agents <cmd>` from `.devops/agents.yaml`; everything else exits 2. Its own status lines go to stderr |
 | Session start | For the project, its direct subdirectories and sibling repos checked out next to it (directories with a `.git`), the hook runs `devops agents init` in the background wherever `.devops/agents.yaml` exists; repos without one are ignored, and module directories of a monorepo are not scanned (only the repo root bootstraps). State lives under `/tmp/devops-agents/<dir>-<hash>/` (`log`, `pid`, `done` = exit code). Use `devops agents status` / `wait` to follow it |
 | Secrets | None by default -- agents only ever use `.env.example` placeholders. A project can opt specific non-prod files into `.agent-secrets/` if it genuinely can't bootstrap without them; see step 9 |
-| Preview | In a agent-platform session with the live preview on, `MCS_PREVIEW_HOST` (`as-<session>.preview.<domain>`) and `MCS_PREVIEW_URL` are set in the session. Only projects that opt in use them; see step 10 |
+| Preview | In a session with the live preview on, `MCS_PREVIEW_HOST` (`as-<session>.preview.<domain>`) and `MCS_PREVIEW_URL` are set in the session. Only projects that opt in use them; see step 10 |
 
 ## The `devops` CLI
 
@@ -189,7 +189,7 @@ fi
 echo "Stack is up: https://<project>.test (login: <user> / <password>)"
 ```
 
-If a published port can clash, pick a free one and persist it in `.env` (example-app's `choose_port` helper does this for the Traefik dashboard and DB ports, and skips it when the service is already running); copy it from example-app's `bootstrap.sh`.
+If a published port can clash, pick a free one and persist it in `.env` (for example for the Traefik dashboard and DB ports); skip it when the service is already running.
 
 ### 6. `./devops` launcher
 The project must not embed the CLI or its commands. Ship this thin launcher as `./devops`: it runs the `devops` from [convidera/devops-cli](https://github.com/convidera/devops-cli) if it is at least `MIN_VERSION`, looking on `PATH` first and then in its own install directory (`~/.local/bin`, override with `DEVOPS_INSTALL_DIR`), and otherwise downloads that release there for humans (`./devops install` does it explicitly). Humans normally go through `./devops`, so the CLI doesn't need to be on their `PATH`; on runners it is on `PATH` from the image. Agents never download: on a runner without a suitable CLI it exits 127 with "stop and report". `MIN_VERSION` must be **v0.0.10 or newer**, the first release with agent mode. Keep the `# renovate:` line above it: Renovate bumps it with every release (step 12), so humans get CLI fixes such as the v0.4.0 discovery hardening without anyone remembering to.
@@ -279,7 +279,7 @@ Point humans to `./devops install` (they can also put the CLI on their `PATH`, s
 ### 7. `AGENTS.md` (under ~50 lines; Claude Code reads it when there is no `CLAUDE.md`)
 - One line on what the project is.
 - The rule: only use `devops agents <command>`. If `devops` is missing (`command -v devops` fails), stop and report that the runner image lacks the devops CLI; don't fall back to `./devops` or `docker compose up`.
-- Any project git conventions (example-app asks for Conventional Commits).
+- Any project git conventions (for example Conventional Commits).
 - The command list with example arguments and rough durations.
 - How to wait for the hook: `devops agents wait` (blocks; exit 0 ready, 1 failed, 124 timeout) or `devops agents status` (0 ready, 1 failed, 2 running, 3 not started). On failure, `devops agents init --retry --trace` reruns bootstrap and logs every command, which finds silent aborts.
 - Access: the URL in the Playwright browser, the curl `--resolve` form, the dev login, and to save screenshots under `/tmp/playwright/`.
@@ -297,22 +297,22 @@ Keep long findings in the PR description, not in this file.
 
 Default is still "no secrets" (above): use it only if the project truly
 cannot bootstrap without a real credential (e.g. Composer/npm auth against a
-private registry). The org's shared runner image supports opting specific
+private registry). The runner image can support opting specific
 files into a second, independent `git-secret` store that's automatically
 revealed before the agent's first turn -- never the project's regular
 `.gitsecret` store, and never anything you don't explicitly list here.
 
 ```bash
 SECRETS_DIR=.agent-secrets git secret init
-SECRETS_DIR=.agent-secrets git secret tell agents@example.com
+SECRETS_DIR=.agent-secrets git secret tell <email of the agent key>
 SECRETS_DIR=.agent-secrets git secret add <path>   # e.g. auth.json
 SECRETS_DIR=.agent-secrets SECRETS_EXTENSION=.agent.secret git secret hide
 ```
 
 - **Always pass `SECRETS_EXTENSION=.agent.secret`** when hiding. git-secret's
   ciphertext filename (`<path>.secret`) is independent of `SECRETS_DIR` -- a
-  project whose regular `.gitsecret` store already tracks the same path (as
-  example-app's `auth.json` does) would otherwise collide and silently overwrite the
+  project whose regular `.gitsecret` store already tracks the same path (often
+  `auth.json`) would otherwise collide and silently overwrite the
   wrong store's encrypted blob.
 - Add `.devops/agent-secrets.yaml` with `enabled: true` and
   `secrets_extension: .agent.secret` (matching what you hid with) -- the
@@ -321,19 +321,18 @@ SECRETS_DIR=.agent-secrets SECRETS_EXTENSION=.agent.secret git secret hide
 - The plaintext reveals back to whatever path you `add`ed it from (repo root
   for `auth.json`, not `.agent-secrets/`) -- pick the path the tooling that
   needs it (Composer, npm, ...) actually expects, same as any other file.
-- This only works when the environment's `RunnerEnvironment` has
-  `secretsKeyRef` set -- an operator-side, cluster-level setting, not
-  something a project PR controls. If it isn't set for your environment yet,
-  ask whoever manages that cluster's operator config.
+- This only works when the runner environment has the private key of that
+  store -- a setting of the platform, not something a project PR controls. If
+  it isn't set up for your environment yet, ask whoever manages the runners.
 - Only put narrow, rotatable, non-production credentials here. The reveal
   happens inside the same container the agent runs in, so this is a temporal
   boundary (revealed before the agent's first turn, key wiped immediately
   after) -- not filesystem isolation.
-- Reference: example-app's `auth.json` (Composer auth for private package repos).
+- Typical case: `auth.json` (Composer auth for private package repos).
 
-### 10. Live preview in agent-platform sessions (optional)
+### 10. Live preview in agent sessions (optional)
 
-Skip this unless people should open the running app from the session page ("Open preview"). A project without `.devops/preview.yaml` has no preview row and nothing changes for it. Design: `docs/architecture/preview.md` in convidera/agent-platform. example-app (`.devops/preview.yaml`, `.devops/agents/compose.preview.yml`, the preview block in `.devops/agents/bootstrap.sh`) is the reference.
+Skip this unless people should open the running app from the session page ("Open preview"). A project without `.devops/preview.yaml` has no preview row and nothing changes for it.
 
 How it works: a preview proxy forwards `https://<as-session>.preview.<domain>` to the session pod and sends the request to the stack's entrypoint (usually Traefik on 443 or 80) with the preview host as `Host`. The app keeps its normal local name (`<project>.test`) for the agent; the stack just also answers to the preview host.
 
@@ -374,15 +373,13 @@ Check: in a session with the preview on, `echo "$MCS_PREVIEW_HOST"` is set and t
 
 ### 11. Copilot cloud agent setup steps and code review runner
 
-The GitHub Copilot cloud agent doesn't run the SessionStart hook. It runs `.github/workflows/copilot-setup-steps.yml` before the agent starts, and on the `agent-runner` scale set (convidera/runner-images `docs/copilot-agents.md`) `copilot-agent-init` does the same preparation: it reveals `.agent-secrets/` if the project opted in (step 9) and runs `devops agents init`. Add the file verbatim:
+The GitHub Copilot cloud agent doesn't run the SessionStart hook. It runs `.github/workflows/copilot-setup-steps.yml` before the agent starts, so that file has to do the same preparation: run `devops agents init`, and reveal `.agent-secrets/` first if the project opted in (step 9). It needs a runner that has the `devops` CLI and Docker. If your runner image has a preparation script of its own, call that instead:
 
 ```yaml
 name: Copilot Setup Steps
 
-# Prepares the Copilot cloud agent's environment before the agent starts: on the
-# agent-runner scale set (convidera/runner-images
-# docs/copilot-agents.md), copilot-agent-init reveals .agent-secrets/ (if the project
-# opts in) and runs `devops agents init` (bootstrap from .devops/agents.yaml).
+# Prepares the Copilot cloud agent's environment before the agent starts
+# (bootstrap from .devops/agents.yaml).
 # Copilot reads only this single job; it is never a required check, which is why
 # native `paths:` is fine here.
 on:
@@ -393,7 +390,7 @@ on:
 
 jobs:
   copilot-setup-steps:
-    runs-on: agent-runner
+    runs-on: <label of the agent runner>
     permissions:
       contents: read
     timeout-minutes: 30
@@ -401,21 +398,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
+      # Only with the .agent-secrets/ opt-in (step 9). The secret holds the private key of that store.
+      # - name: Reveal .agent-secrets
+      #   uses: convidera/devops-cli/.github/actions/git-secret-reveal@v0.7.0
+      #   env:
+      #     SECRETS_DIR: .agent-secrets
+      #     SECRETS_EXTENSION: .agent.secret
+      #   with:
+      #     gpg-key: ${{ secrets.AGENT_SECRET_GPG_KEY }}
+
       - name: Prepare agent environment
-        run: /usr/local/libexec/copilot-agent-init
+        run: devops agents init && devops agents wait --timeout 25m
 ```
 
 - Copilot only reads the single job named `copilot-setup-steps`; don't rename it or split it into a changes/checks/ci shape.
 - Keep it out of required checks. The `pull_request` trigger with `paths:` only exists so a change to the file is exercised on its PR; `workflow_dispatch` runs it by hand.
-- Reference: convidera/agent-platform `.github/workflows/copilot-setup-steps.yml`.
 
-Copilot code review uses the same file when the repo has no `.github/workflows/copilot-code-review.yml` ([GitHub docs](https://docs.github.com/en/copilot/how-tos/copilot-on-github/set-up-copilot/configure-runners)). It would then run on the `agent-runner` scale set with the full `copilot-agent-init` bootstrap (Docker stack), which a review does not need and which queues behind coding sessions. So also add this file, which puts review on a GitHub-hosted runner with no bootstrap:
+Copilot code review uses the same file when the repo has no `.github/workflows/copilot-code-review.yml` ([GitHub docs](https://docs.github.com/en/copilot/how-tos/copilot-on-github/set-up-copilot/configure-runners)). It would then run on the agent runner with the full bootstrap (Docker stack), which a review does not need and which queues behind coding sessions. So also add this file, which puts review on a GitHub-hosted runner with no bootstrap:
 
 ```yaml
 name: Copilot Code Review Setup
 
 # Runner for Copilot code review. Without this file, Copilot code review falls back to
-# copilot-setup-steps.yml, i.e. onto the agent-runner scale set with the
+# copilot-setup-steps.yml, i.e. onto the agent runner with the
 # full agent bootstrap (Docker stack), which a review does not need. Like
 # copilot-setup-steps.yml it is read from the default branch, must stay a single job
 # with this id, and is never a required check, so native `paths:` is fine here.
@@ -438,15 +443,14 @@ jobs:
 ```
 
 - The job id stays `copilot-setup-steps`, as in the GitHub docs' examples for this file.
-- Not verified: that GitHub accepts `ubuntu-latest` here (the docs only show `ubuntu-4-core`) and whether it runs the steps. Check one review run after merging: it must not land on `agent-runner`.
+- Not verified: that GitHub accepts `ubuntu-latest` here (the docs only show `ubuntu-4-core`) and whether it runs the steps. Check one review run after merging: it must not land on the agent runner.
 - Org setting: Copilot, Runner type, has separate defaults for the cloud agent and code review; keep the code review default on the standard GitHub runner.
-- Reference: convidera/example-dashboard `.github/workflows/copilot-code-review.yml`.
 
 ### 12. Keep the devops CLI current
 A project pins the CLI in several places. Each release should reach all of them without anyone remembering to:
 
 - **Workflow refs** (`uses: convidera/devops-cli/.github/workflows/*.yml@<tag>`): Dependabot's `github-actions` ecosystem bumps them, grouped with the other actions. Nothing to add beyond a normal `github-actions` entry in `dependabot.yml`.
-- **`MIN_VERSION` in `./devops` and any `DEVOPS_VERSION` in a workflow**: no package manager reads these, so Renovate does. Put `# renovate: datasource=github-releases depName=convidera/devops-cli` on the line directly above each, and add this manager and rule to `renovate.json`. They give one "devops CLI" PR per release. Projects from convidera/example-template already run self-hosted Renovate (`.github/workflows/renovate.yaml`, limited to `custom.regex`); a project without Renovate copies that workflow and a `renovate.json` with `"enabledManagers": ["custom.regex"]`.
+- **`MIN_VERSION` in `./devops` and any `DEVOPS_VERSION` in a workflow**: no package manager reads these, so Renovate does. Put `# renovate: datasource=github-releases depName=convidera/devops-cli` on the line directly above each, and add this manager and rule to `renovate.json`. They give one "devops CLI" PR per release. A project without Renovate needs a workflow that runs it (`renovatebot/github-action`) and a `renovate.json`; with `"enabledManagers": ["custom.regex"]` it leaves everything else to Dependabot.
 
 ```json
 {
@@ -470,12 +474,12 @@ A project pins the CLI in several places. Each release should reach all of them 
 }
 ```
 
-- Check with `npx -p renovate renovate-config-validator renovate.json`, then run the Renovate workflow with `dry_run` after merging: its log shows one `renovate/devops-cli` branch updating the annotated pins. Reference: convidera/example-template#352 and #356.
+- Check with `npx -p renovate renovate-config-validator renovate.json`, then run the Renovate workflow with `dry_run` after merging: its log shows one `renovate/devops-cli` branch updating the annotated pins.
 
 ## Validate before pushing
 - `docker compose config -q` (with a temporary `.env` from `.env.example`), `bash -n` and shellcheck on scripts, and `yq` parses every YAML file.
 - With `CLAUDECODE=1` and the CLI installed: `devops agents help` lists exactly your commands with descriptions, and `devops up` exits 2.
-- If your session is on a runner, run the full "Done means" list and record timings. Otherwise say so in the PR, and ask for a trial run with the example-app trial prompt adapted to this project.
+- If your session is on a runner, run the full "Done means" list and record timings. Otherwise say so in the PR, and ask for a trial run in an agent session.
 
 ## PR description
 Keep it short: what changed for agents, what changed for humans (ideally nothing), anything you couldn't verify, and the results of the "Done means" checks with timings.
