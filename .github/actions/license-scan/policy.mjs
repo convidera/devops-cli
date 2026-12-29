@@ -35,6 +35,13 @@ export function globMatch(pattern, name) {
   return new RegExp(`^${source}$`, 'i').test(name)
 }
 
+/** The SPDX id of a common free text such as "Apache License, Version 2.0" or the start of the MIT text, or undefined. */
+export function aliasOf(text, aliases) {
+  const [title] = text.trim().split(/\s*[\r\n]\s*|\s+(?=copyright\b)/i)
+  const key = title.toLowerCase().replace(/^the\s+/, '').replace(/\s+licen[cs]e$/, '').replace(/[\s,]+/g, ' ')
+  return Object.hasOwn(aliases, key) ? aliases[key] : undefined
+}
+
 /** GPL-2.0-only, GPL-2.0-or-later and GPL-2.0+ have the same obligations here. */
 const baseId = (id) => id.replace(/(-only|-or-later|\+)$/i, '').toLowerCase()
 
@@ -137,8 +144,8 @@ export function createPolicy(policy, catalog, today) {
       return result('allowed', `purchased: ${purchase.reference}`)
     }
 
-    const spdx = pkg.license ? evaluateExpression(pkg.license, judgeId(delivery, pkg.dev)) : null
-    const terms = catalog.vendorTerms.find((t) => t.packages.some((p) => globMatch(p, pkg.name)) && !(t.onlyWithoutSpdxLicense && spdx))
+    const spdx = pkg.license ? evaluateExpression(aliasOf(pkg.license, catalog.aliases) ?? pkg.license, judgeId(delivery, pkg.dev)) : null
+    const terms = catalog.vendorTerms.find((t) => t.packages.some((p) => globMatch(p, pkg.name)) && !(t.onlyForCustomLicense && pkg.license && !/^see licen[cs]e/i.test(pkg.license)))
     const rated = terms
       ? judgeVendor(terms)
       : (spdx ?? result('unresolved', pkg.note ?? (pkg.license ? `license is not an SPDX expression: ${pkg.license}` : 'no license declared')))

@@ -1,8 +1,27 @@
 # License scan
 
-The JavaScript action `.github/actions/license-scan` checks the license of every Composer and npm dependency of a repository, transitive ones included. Each repository configures it in its own `.github/licensing.yaml`, like Dependabot: company size and revenue, who receives the code, purchased licenses and exceptions. Without that file the action fails.
+The JavaScript action `.github/actions/license-scan` checks the licenses of the dependencies of a repository, transitive ones included. Each repository configures it in its own `.github/licensing.yaml`, like Dependabot: company size and revenue, who receives the code, purchased licenses and exceptions. Without that file the action fails.
 
-It reads the lock files and the public npm registry. It installs nothing and needs no secret. It is a technical check, not legal advice.
+It installs nothing and needs no secret. It is a technical check, not legal advice.
+
+## Package managers
+
+| Package manager | File | License from |
+|---|---|---|
+| Composer | `composer.lock` | the file |
+| npm | `package-lock.json` (version 2 and 3) | the file, else the npm registry |
+| Yarn | `yarn.lock` (1 and 2+) | npm registry |
+| pnpm | `pnpm-lock.yaml` (version 9) | npm registry |
+| uv | `uv.lock` | PyPI, else deps.dev |
+| pip | `requirements*.txt`, `requirements/*.txt` | PyPI, else deps.dev |
+| Go | `go.mod` | deps.dev |
+| .NET | `packages.lock.json`, else `*.csproj` with `Directory.Packages.props` | deps.dev |
+
+- A requirements file that is not compiled (`uv pip compile`, `pip-compile`) and a `*.csproj` list only direct dependencies. The job says so in a notice; use a lock file to have everything checked. Without a pinned version, the license of the latest release counts.
+- Development dependencies are known for Composer, npm, Yarn, pnpm and uv. For pip the file name decides (`requirements-dev.txt`, `-test`, `-lint`, `-docs`), for .NET a test project or `PrivateAssets="all"`. Go modules all count as delivered.
+- Reported as unresolved: Poetry, PDM, Pipenv, Conda, Bun, Cargo and Bundler files, `npm-shrinkwrap.json`, and a manifest with dependencies but no lock file.
+
+**Names of private packages.** The names and versions of packages are sent to the public services above. Never sent: packages in `first-party`, packages the file shows to come from another registry, git or a path, npm scopes with another registry in `.npmrc` or `.yarnrc.yml`, and Go modules of the same GitHub owner. List other private packages (Go modules of another owner, NuGet feeds) in `first-party`.
 
 ## Use it
 
@@ -22,7 +41,7 @@ It reads the lock files and the public npm registry. It installs nothing and nee
       - uses: convidera/devops-cli/.github/actions/license-scan@v0.7.0
 ```
 
-3. Make it part of the required check. With a path filter, run it for every lock file (also unsupported ones such as `go.sum`), `package.json`, `composer.json`, `.github/licensing.yaml` and the workflow.
+3. Make it part of the required check. With a path filter, run it for every lock file and manifest in the table above, `.github/licensing.yaml` and the workflow.
 
 The result is in the job summary and in annotations. Locally, with Node 22 or newer and a clone of this repository, run this in the root of the project:
 
@@ -59,6 +78,7 @@ An unknown key, a missing required key or a wrong type fails the job. The first 
 | `allow-licenses`, `deny-licenses` | no | SPDX ids that are always allowed or denied |
 | `purchases` | no | Bought licenses: `packages`, `reference` (invoice or contract), optional `seats` and `expires` |
 | `exceptions` | no | Reviewed packages: `packages`, `reason`, `approved-by`, optional `expires` |
+| `first-party` | no | Own packages: not checked, and their names are never sent to a public service |
 | `ignore-paths` | no | Directories whose lock files are not scanned |
 
 Company facts and `project.developers` may be `null` (not known). The facts are only compared with limits and never printed, but everyone who can read the repository can read the file: a rounded value on the right side of the limits is enough, and a public repository should not hold them. Never put a license key into the file.
@@ -92,9 +112,8 @@ Copyleft in development dependencies is allowed, because they are not delivered.
 
 ## Limits
 
-- Lock files of Composer, npm (version 2 and 3) and Yarn 1. Others, `go.sum` for example, are reported as unresolved; exclude them with `ignore-paths`.
-- Yarn 1 lock files hold no licenses, so they are read from the public npm registry. Packages from other registries are never looked up there; they are unresolved. If the registry is unreachable, the job fails.
-- It trusts the license a package declares and does not read its files. Operating system packages in Docker images, fonts, images and copied code are not covered.
+- If a public service is unreachable, the job fails.
+- It trusts the license a package declares (or deps.dev detects) and does not read its files. Operating system packages in Docker images, fonts, images and copied code are not covered.
 - It does not collect the license texts that MIT, Apache-2.0 and others require you to ship.
 - An expired purchase shows up on the next pull request that runs the job.
 - `licensing.yaml` is read from the pull request itself, so a dependency and its exception can be reviewed together. Protect the file with CODEOWNERS if only some people may approve exceptions.

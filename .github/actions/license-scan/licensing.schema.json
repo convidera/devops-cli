@@ -63,6 +63,7 @@
         }
       }
     },
+    "first-party": { "description": "Own packages, * as wildcard. They are not checked and their names are never sent to a public service.", "type": "array", "items": { "type": "string" } },
     "ignore-paths": { "description": "Directories whose lock files are not scanned.", "type": "array", "items": { "type": "string" } }
   }
 }

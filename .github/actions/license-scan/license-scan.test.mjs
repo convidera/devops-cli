@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { parseComposer, parsePackageLock, parseYarn, publicNpmName } from './lockfiles.mjs'
-import { createPolicy, evaluateExpression, validate } from './policy.mjs'
+import { parseComposer, parseCsproj, parseGoMod, parseNugetLock, parsePackageLock, parsePnpm, parseRequirements, parseUv, parseYarn, publicNpmFilter, publicNpmName } from './lockfiles.mjs'
+import { aliasOf, createPolicy, evaluateExpression, validate } from './policy.mjs'
+import { createLookup, pypiLicense } from './registries.mjs'
 
 const read = (file) => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
 const catalog = read('catalog.json')
@@ -60,6 +61,7 @@ test('company thresholds decide the PrimeUI community license', () => {
   }
   assert.equal(status({ name: 'primevue', license: 'MIT' }, { company: unknown }), 'allowed') // PrimeVue 4
   assert.equal(status({ name: 'primevue', license: 'Foo-1.0' }), 'unresolved') // new terms, not the known ones
+  assert.equal(status({ name: 'primevue', license: 'MIT OR' }), 'unresolved')
 })
 
 test('purchases: seats and expiry; vendor terms beat the declared license', () => {
@@ -106,9 +108,8 @@ test('lock files', () => {
   const yarn = ['# yarn lockfile v1', '', '"@s/a@^1.0.0", "@s/a@^1.1.0":', '  version "1.1.0"', url('@s/a'), '  dependencies:', '    shared "^1.0.0"', '',
     'shared@^1.0.0:', '  version "1.0.0"', url('shared'), '', 'tool@^2.0.0:', '  version "2.0.0"', url('tool'), '  dependencies:', '    shared "^1.0.0"', '    only-dev "1 || 2"', '',
     '"only-dev@1 || 2":', '  version "2.0.0"', url('only-dev'), '', 'orphan@1:', '  version "1.0.0"', ''].join('\n')
-  const packages = parseYarn(yarn, JSON.stringify({ dependencies: { '@s/a': '^1.0.0' }, devDependencies: { tool: '^2.0.0' } }))
+  const packages = parseYarn(yarn, () => ({ dependencies: { '@s/a': '^1.0.0' }, devDependencies: { tool: '^2.0.0' } }))
   assert.deepEqual(packages.map((p) => [p.name, p.version, p.dev]), [['@s/a', '1.1.0', false], ['shared', '1.0.0', false], ['tool', '2.0.0', true], ['only-dev', '2.0.0', true], ['orphan', '1.0.0', false]])
-  assert.throws(() => parseYarn('__metadata:', '{}'), /Yarn 1/)
 })
 
 test('only public packages are looked up, aliases by their real name', () => {
@@ -176,7 +177,7 @@ test('the action: a manifest without a lock file is unresolved', () => {
 })
 
 test('the action: an unsupported version of a lock file follows fail-on', () => {
-  const files = { 'yarn.lock': '__metadata:\n  version: 8\n', 'package.json': '{}', 'old/package-lock.json': '{"lockfileVersion":1}' }
+  const files = { 'pnpm-lock.yaml': "lockfileVersion: '6.0'\n", 'package.json': '{}', 'old/package-lock.json': '{"lockfileVersion":1}' }
   const strict = run(example, 'MIT', files)
   assert.equal(strict.status, 1)
   assert.equal(strict.stdout.match(/^::error /gm).length, 2)
@@ -184,8 +185,8 @@ test('the action: an unsupported version of a lock file follows fail-on', () => 
 })
 
 test('the action: paths cannot break out of the annotation', { skip: process.platform === 'win32' }, () => {
-  const { stdout } = run(example, 'MIT', { 'a,b:c\n::error::x/go.sum': '' })
-  assert.match(stdout, /file=a%2Cb%3Ac%0A%3A%3Aerror%3A%3Ax\/go\.sum,title/)
+  const { stdout } = run(example, 'MIT', { 'a,b:c\n::error::x/Cargo.lock': '' })
+  assert.match(stdout, /file=a%2Cb%3Ac%0A%3A%3Aerror%3A%3Ax\/Cargo\.lock,title/)
   assert.doesNotMatch(stdout, /^::error::x/m)
 })
 
@@ -200,4 +201,188 @@ test('the action: a free tier shows its obligation', () => {
   const { status, stdout } = run(eligible, 'MIT', { 'package-lock.json': JSON.stringify(lock) })
   assert.equal(status, 0)
   assert.match(stdout, /^::notice .*license key, renewed every 12 months/m)
+})
+
+const devOf = (packages) => Object.fromEntries(packages.map((p) => [p.name, p.dev]))
+
+test('Yarn 2+: workspaces, dev dependencies, aliases and private scopes', () => {
+  const lock = `__metadata:
+  version: 8
+
+"app@workspace:.":
+  resolution: "app@workspace:."
+  dependencies:
+    lib: "workspace:*"
+    tool: "npm:^1.0.0"
+  linkType: soft
+
+"lib@workspace:*, lib@workspace:packages/lib":
+  resolution: "lib@workspace:packages/lib"
+  dependencies:
+    shared: "npm:^2.0.0"
+  linkType: soft
+
+"tool@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "tool@npm:1.0.0"
+  dependencies:
+    deep: "npm:1"
+    shared: "npm:^2.0.0"
+
+"deep@npm:1":
+  version: 1.0.0
+  resolution: "deep@npm:1.0.0"
+
+"shared@npm:^2.0.0":
+  version: 2.0.0
+  resolution: "shared@npm:2.0.0"
+
+"@own/x@npm:1.0.0":
+  version: 1.0.0
+  resolution: "@own/x@npm:1.0.0"
+`
+  const manifests = { '.': { dependencies: { lib: 'workspace:*' }, devDependencies: { tool: '^1.0.0' } }, 'packages/lib': { dependencies: { shared: '^2.0.0' } } }
+  const isPublic = publicNpmFilter('', 'npmScopes:\n  own:\n    npmRegistryServer: https://npm.example.test\n')
+  const packages = parseYarn(lock, (dir) => manifests[dir], isPublic)
+  assert.deepEqual(devOf(packages), { tool: true, deep: true, shared: false, '@own/x': false })
+  assert.deepEqual(packages.filter((p) => !p.lookup).map((p) => p.name), ['@own/x'])
+})
+
+test('private npm registries are read from .npmrc', () => {
+  const isPublic = publicNpmFilter('@own:registry=https://npm.example.test/\n//npm.example.test/:_authToken=x')
+  assert.deepEqual([isPublic('@own/a'), isPublic('vue')], [false, true])
+  assert.equal(publicNpmFilter('registry=https://npm.example.test')('vue'), false)
+})
+
+test('pnpm: importers, peers and aliases', () => {
+  const lock = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      a: { specifier: ^1.0.0, version: 1.0.0(peer@3.0.0) }
+      renamed: { specifier: npm:real@1, version: real@1.0.0 }
+    devDependencies:
+      tool: { specifier: ^1.0.0, version: 1.0.0 }
+packages:
+  a@1.0.0: { resolution: { integrity: x } }
+  peer@3.0.0: { resolution: { integrity: x } }
+  real@1.0.0: { resolution: { integrity: x } }
+  tool@1.0.0: { resolution: { integrity: x } }
+  '@s/git@https://codeload.github.com/s/git/tar.gz/abc': { resolution: { tarball: https://codeload.github.com/s/git/tar.gz/abc }, version: 1.0.0 }
+snapshots:
+  a@1.0.0(peer@3.0.0): { dependencies: { peer: 3.0.0 } }
+  peer@3.0.0: {}
+  real@1.0.0: {}
+  tool@1.0.0: { dependencies: { peer: 3.0.0 } }
+`
+  const packages = parsePnpm(lock)
+  assert.deepEqual(devOf(packages), { a: false, peer: false, real: false, tool: true, '@s/git': false })
+  assert.deepEqual(packages.filter((p) => !p.lookup).map((p) => [p.name, p.version]), [['@s/git', '1.0.0']])
+})
+
+test('uv: groups, extras, git and the PyTorch index', () => {
+  const pypi = 'source = { registry = "https://pypi.org/simple" }'
+  const lock = `version = 1
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [{ name = "web", extra = ["fast"] }, { name = "torch" }]
+[package.dev-dependencies]
+dev = [{ name = "pytest" }, { name = "web", extra = ["docs"] }]
+[[package]]
+name = "web"
+version = "1.0.0"
+${pypi}
+[package.optional-dependencies]
+fast = [{ name = "speed" }]
+docs = [{ name = "sphinx" }]
+[[package]]
+name = "speed"
+version = "1.0.0"
+${pypi}
+[[package]]
+name = "sphinx"
+version = "1.0.0"
+${pypi}
+[[package]]
+name = "pytest"
+version = "8.0.0"
+${pypi}
+[[package]]
+name = "torch"
+version = "2.5.1+cu124"
+source = { registry = "https://download.pytorch.org/whl/cu124" }
+[[package]]
+name = "forked"
+version = "1.0.0"
+source = { git = "https://github.com/a/forked#abc" }
+[[package]]
+name = "internal"
+version = "1.0.0"
+source = { registry = "https://pypi.example.test/simple" }
+`
+  const packages = parseUv(lock)
+  assert.deepEqual(devOf(packages), { web: false, speed: false, sphinx: true, pytest: true, torch: false, forked: false, internal: false })
+  assert.deepEqual(packages.find((p) => p.name === 'torch').lookup, { system: 'pypi', name: 'torch', version: '2.5.1' })
+  assert.deepEqual(packages.filter((p) => !p.lookup).map((p) => p.name), ['forked', 'internal'])
+})
+
+test('requirements files', () => {
+  const r = parseRequirements('# comment\n-r base.txt\nDjango==5.1 # why\nuvicorn[standard]>=0.30,<1\nrequests\nx==1.*\npkg @ git+https://github.com/a/b\nh==2.0 \\\n    --hash=sha256:aa\ny==1.0 ; python_version < "3.9"\n')
+  assert.deepEqual(r.packages.map((p) => [p.name, p.version, p.lookup?.version]), [['Django', '5.1', '5.1'], ['uvicorn', '', undefined], ['requests', '', undefined], ['x', '', undefined], ['pkg', '', undefined], ['h', '2.0', '2.0'], ['y', '1.0', '1.0']])
+  assert.equal(r.packages[4].lookup, undefined)
+  assert.deepEqual([r.includes, r.complete], [['base.txt'], true])
+  assert.equal(parseRequirements('a==1\n').complete, false)
+  assert.equal(parseRequirements('--extra-index-url https://pypi.example.test/simple\na==1\n').packages[0].lookup, undefined)
+})
+
+test('Go: indirect modules, replacements and own modules', () => {
+  const mod = 'module github.com/acme/app\n\ngo 1.24\n\nrequire github.com/a/one v1.0.0\n\nrequire (\n\tgithub.com/b/two v1.2.0 // indirect\n\tgithub.com/acme/own v0.1.0\n\tgithub.com/c/local v1.0.0\n\tgithub.com/d/old v1.0.0\n)\n\nreplace github.com/c/local => ../local\n\nreplace (\n\tgithub.com/d/old v1.0.0 => github.com/e/new v2.0.0\n)\n'
+  assert.deepEqual(parseGoMod(mod).map((p) => [p.name, p.lookup.name, p.lookup.version]), [['github.com/a/one', 'github.com/a/one', 'v1.0.0'], ['github.com/b/two', 'github.com/b/two', 'v1.2.0'], ['github.com/d/old', 'github.com/e/new', 'v2.0.0']])
+})
+
+test('.NET: project files, central versions and packages.lock.json', () => {
+  const project = '<Project><ItemGroup><!-- <PackageReference Include="No" Version="1" /> --><PackageReference Include="A" Version="1.2.3" /><PackageReference Include="B" /><PackageReference Include="C"><Version>[1.0,2.0)</Version><PrivateAssets>all</PrivateAssets></PackageReference></ItemGroup></Project>'
+  const central = '<Project><ItemGroup><PackageVersion Include="b" Version="2.0.0" /></ItemGroup></Project>'
+  assert.deepEqual(parseCsproj(project, 'src/App.csproj', central).map((p) => [p.name, p.version, p.dev]), [['A', '1.2.3', false], ['B', '2.0.0', false], ['C', '', true]])
+  assert.equal(parseCsproj(project, 'App.Tests.csproj')[0].dev, true)
+  const lock = { dependencies: { 'net8.0': { A: { type: 'Direct', resolved: '1.0.0' }, app: { type: 'Project' } }, 'net9.0': { A: { type: 'Transitive', resolved: '1.0.0' } } } }
+  assert.deepEqual(parseNugetLock(JSON.stringify(lock), 'src/packages.lock.json').map((p) => p.name), ['A'])
+})
+
+test('license texts and PyPI metadata', async () => {
+  const { aliases } = catalog
+  for (const [text, id] of Object.entries({ 'Apache License, Version 2.0': 'Apache-2.0', 'Apache 2.0 License': 'Apache-2.0', 'The MIT License': 'MIT', 'MIT License\n\nCopyright (c) x\n\nPermission': 'MIT', 'BSD 3-Clause License': 'BSD-3-Clause' })) assert.equal(aliasOf(text, aliases), id, text)
+  for (const text of ['NVIDIA Proprietary Software', 'MIT with extra terms', 'constructor', '']) assert.equal(aliasOf(text, aliases), undefined, text)
+
+  const ids = new Set(Object.values(catalog.categories).flat())
+  const isKnown = (id) => ids.has(id)
+  const license = (info) => pypiLicense(info, catalog, isKnown)
+  assert.equal(license({ license_expression: 'MIT OR Apache-2.0', license: 'x' }), 'MIT OR Apache-2.0')
+  assert.equal(license({ license: 'Dual License', classifiers: ['License :: OSI Approved :: MIT License', 'License :: OSI Approved :: GNU General Public License v3 (GPLv3)'] }), 'MIT AND GPL-3.0')
+  assert.equal(license({ classifiers: ['License :: Other/Proprietary License'] }), 'LicenseRef-Other-Proprietary-License')
+  assert.equal(license({}), null)
+
+  const answers = {
+    'https://pypi.org/pypi/a/1.0/json': { info: { version: '1.0' } },
+    'https://api.deps.dev/v3/systems/pypi/packages/a/versions/1.0': { licenses: ['MIT'] },
+    'https://api.deps.dev/v3/systems/go/packages/github.com%2Fa%2Fb/versions/v1': { licenses: ['MIT', 'GPL-3.0'] },
+    'https://api.deps.dev/v3/systems/nuget/packages/N': { versions: [{ versionKey: { version: '1' } }, { versionKey: { version: '2' }, isDefault: true }] },
+    'https://api.deps.dev/v3/systems/nuget/packages/N/versions/2': { licenses: ['Apache-2.0'] },
+  }
+  const lookup = createLookup(catalog, isKnown, async (url) => answers[url] ?? null)
+  assert.equal(await lookup({ system: 'pypi', name: 'a', version: '1.0' }), 'MIT')
+  assert.equal(await lookup({ system: 'go', name: 'github.com/a/b', version: 'v1' }), 'MIT AND GPL-3.0')
+  assert.equal(await lookup({ system: 'nuget', name: 'N' }), 'Apache-2.0')
+  assert.equal(await lookup({ system: 'npm', name: 'gone', version: '1' }), null)
+})
+
+test('the action: own packages are skipped, includes must be scanned, direct-only files are noted', () => {
+  const own = `${example}\nfirst-party: ["x/*"]\n`
+  assert.equal(run(own, 'proprietary').status, 0)
+  assert.match(run(example, 'MIT', { 'requirements.txt': '-r other.txt\n' }).stdout, /includes other\.txt, which is not scanned/)
+  const project = '<Project><ItemGroup><PackageReference Include="x/own" Version="1.0.0" /></ItemGroup></Project>'
+  assert.match(run(own, 'MIT', { 'App.csproj': project }).stdout, /^::notice .*App\.csproj lists only direct dependencies/m)
+  assert.match(run(example, 'MIT', { 'pyproject.toml': '[project]\nname = "a"\ndependencies = ["b"]\n' }).stdout, /file=pyproject\.toml.*no lock file/)
 })

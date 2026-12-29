@@ -26,5 +26,8 @@ fail-on: [denied, unresolved]
 # Commercial licenses you bought: packages, reference (invoice or contract), optional seats and expires. Never a license key.
 purchases: []
 
+# Own packages, * as wildcard: not checked, and their names are never sent to a public service.
+first-party: []
+
 # Reviewed packages that are allowed despite the policy: packages, reason, approved-by, optional expires.
 exceptions: []
