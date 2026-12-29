@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { parseComposer, parsePackageLock, parseYarn, publicNpmName } from './lockfiles.mjs'
+import { createPolicy, evaluateExpression, validate } from './policy.mjs'
+
+const read = (file) => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
+const catalog = read('catalog.json')
+const small = { 'annual-revenue-usd': 500_000, employees: 9, developers: 4, 'outside-funding-usd': 3_000_000, 'public-sector': false }
+const unknown = { 'annual-revenue-usd': null, employees: null, developers: null, 'outside-funding-usd': null, 'public-sector': null }
+const status = (pkg, { delivery = 'distributed', company = small, project = {}, ...rest } = {}) =>
+  createPolicy({ company, project: { commercial: true, developers: null, ...project }, ...rest }, catalog, '2026-12-29')(
+    { name: 'a/b', version: '1.0.0', license: 'MIT', dev: false, ...pkg },
+    delivery,
+  ).status
+const prime = { name: 'primevue', license: 'SEE LICENSE IN LICENSE.md' }
+
+test('copyleft depends on the delivery', () => {
+  const expected = {
+    'MIT': ['allowed', 'allowed', 'allowed'],
+    'MPL-2.0': ['allowed', 'allowed', 'allowed'],
+    'GPL-3.0-or-later': ['denied', 'allowed', 'allowed'],
+    'AGPL-3.0-only': ['denied', 'denied', 'allowed'],
+  }
+  for (const [license, results] of Object.entries(expected))
+    assert.deepEqual(['distributed', 'hosted', 'internal'].map((delivery) => status({ license }, { delivery })), results, license)
+  assert.equal(status({ license: 'GPL-3.0-only', dev: true }), 'allowed')
+})
+
+test('expressions: OR takes the best, AND the worst, AND binds stronger', () => {
+  assert.equal(status({ license: '(BSD-3-Clause) OR (GPL-2.0-only)' }), 'allowed')
+  assert.equal(status({ license: 'MIT AND GPL-2.0-only' }), 'denied')
+  assert.equal(status({ license: 'MIT OR MIT AND GPL-2.0-only' }), 'allowed')
+  assert.equal(status({ license: '(MIT OR MIT) AND GPL-2.0-only' }), 'denied')
+  assert.equal(status({ license: 'GPL-2.0-only WITH Classpath-exception-2.0' }), 'allowed')
+  for (const bad of ['SEE LICENSE IN x', '(MIT', 'MIT OR', '']) assert.equal(evaluateExpression(bad, () => ({ status: 'allowed' })), null)
+})
+
+test('unknown, missing, non-commercial and source-available licenses', () => {
+  for (const license of [null, 'Foo-1.0', 'proprietary', 'BUSL-1.1']) assert.equal(status({ license }), 'unresolved')
+  assert.equal(status({ license: 'CC-BY-NC-4.0' }), 'denied')
+  assert.equal(status({ license: 'CC-BY-NC-4.0' }, { project: { commercial: false } }), 'allowed')
+  assert.equal(status({ license: 'CC-BY-NC-4.0', dev: true }), 'denied')
+})
+
+test('company thresholds decide the PrimeUI community license', () => {
+  assert.equal(status(prime), 'allowed')
+  assert.equal(status(prime, { company: unknown }), 'unresolved')
+  const over = { 'annual-revenue-usd': 1_000_000, employees: 10, developers: 5, 'outside-funding-usd': 3_000_001, 'public-sector': true }
+  for (const [fact, value] of Object.entries(over)) {
+    assert.equal(status(prime, { company: { ...small, [fact]: value } }), 'denied', fact)
+    assert.equal(status(prime, { company: { ...unknown, [fact]: value } }), 'denied', `${fact} alone`)
+    assert.equal(status(prime, { company: { ...small, [fact]: null } }), 'unresolved', `${fact} missing`)
+  }
+  assert.equal(status({ name: 'primevue', license: 'MIT' }, { company: unknown }), 'allowed') // PrimeVue 4
+})
+
+test('purchases: seats and expiry; vendor terms beat the declared license', () => {
+  const nova = { name: 'laravel/nova', license: 'MIT' }
+  const buy = (extra) => ({ purchases: [{ packages: ['laravel/*'], reference: 'INV-1', ...extra }], project: { developers: 3 } })
+  assert.equal(status(nova), 'unresolved')
+  assert.equal(status(nova, buy({ expires: '2026-12-29' })), 'allowed')
+  assert.equal(status(nova, buy({ expires: '2026-12-28' })), 'unresolved')
+  assert.equal(status(nova, buy({ seats: 3 })), 'allowed')
+  assert.equal(status(nova, buy({ seats: 2 })), 'denied')
+})
+
+test('exceptions and license lists', () => {
+  const gpl = { license: 'GPL-3.0-only' }
+  const exception = (p) => ({ exceptions: [{ packages: [p], reason: 'r', 'approved-by': 'x' }] })
+  assert.equal(status(gpl, exception('a/b@1.0.0')), 'allowed')
+  assert.equal(status(gpl, exception('a/b@2.*')), 'denied')
+  assert.equal(status(gpl, { 'allow-licenses': ['GPL-3.0'] }), 'allowed')
+  assert.equal(status({}, { 'deny-licenses': ['MIT'] }), 'denied')
+})
+
+test('the policy schema rejects typos, wrong types and missing keys', () => {
+  const schema = read('licensing.schema.json')
+  const policy = { version: 1, company: unknown, project: { commercial: true, developers: null, delivery: 'hosted' }, 'fail-on': ['denied'] }
+  assert.deepEqual(validate(policy, schema), [])
+  assert.equal(validate({ ...policy, exeptions: [] }, schema).length, 1)
+  assert.equal(validate({ ...policy, 'fail-on': ['deny'] }, schema).length, 1)
+  assert.equal(validate({ ...policy, company: { ...unknown, employees: '12' } }, schema).length, 1)
+  assert.equal(validate({ ...policy, company: {} }, schema).length, 5)
+  assert.equal(validate({ ...policy, purchases: [{ packages: ['x'], reference: ' ', expires: 'soon' }] }, schema).length, 2)
+})
+
+test('lock files', () => {
+  const composer = parseComposer(JSON.stringify({ packages: [{ name: 'a/a', version: '1', license: ['MIT', 'GPL-2.0-only'] }], 'packages-dev': [{ name: 'b/b', version: '2' }] }))
+  assert.deepEqual(composer.map((p) => [p.license, p.dev]), [['(MIT) OR (GPL-2.0-only)', false], [null, true]])
+
+  const npm = parsePackageLock(JSON.stringify({ packages: { '': {}, 'node_modules/@s/a': { version: '1', license: 'MIT' }, 'node_modules/x/node_modules/b': { version: '2', dev: true }, 'node_modules/w': { link: true } } }))
+  assert.deepEqual(npm.map((p) => [p.name, p.dev]), [['@s/a', false], ['b', true]])
+
+  const url = (n) => `  resolved "https://registry.yarnpkg.com/${n}/-/x-1.0.0.tgz#abc"`
+  const yarn = ['# yarn lockfile v1', '', '"@s/a@^1.0.0", "@s/a@^1.1.0":', '  version "1.1.0"', url('@s/a'), '  dependencies:', '    shared "^1.0.0"', '',
+    'shared@^1.0.0:', '  version "1.0.0"', url('shared'), '', 'tool@^2.0.0:', '  version "2.0.0"', url('tool'), '  dependencies:', '    shared "^1.0.0"', '    only-dev "1 || 2"', '',
+    '"only-dev@1 || 2":', '  version "2.0.0"', url('only-dev'), '', 'orphan@1:', '  version "1.0.0"', ''].join('\n')
+  const packages = parseYarn(yarn, JSON.stringify({ dependencies: { '@s/a': '^1.0.0' }, devDependencies: { tool: '^2.0.0' } }))
+  assert.deepEqual(packages.map((p) => [p.name, p.version, p.dev]), [['@s/a', '1.1.0', false], ['shared', '1.0.0', false], ['tool', '2.0.0', true], ['only-dev', '2.0.0', true], ['orphan', '1.0.0', false]])
+  assert.throws(() => parseYarn('__metadata:', '{}'), /Yarn 1/)
+})
+
+test('only public packages are looked up, aliases by their real name', () => {
+  assert.equal(publicNpmName('https://registry.yarnpkg.com/@s/real/-/real-1.0.0.tgz#a'), '@s/real')
+  assert.equal(publicNpmName('https://npm.example.test/@s/a/-/a-1.0.0.tgz'), null)
+  assert.equal(publicNpmName('git+ssh://git@github.com/a/b.git#abc'), null)
+  assert.equal(publicNpmName(undefined), null)
+})
+
+const example = readFileSync(new URL('licensing.example.yaml', import.meta.url), 'utf8')
+
+/** Runs the scan as the action does, in a repository with the given licensing.yaml and one Composer package. */
+function run(config, license) {
+  const dir = mkdtempSync(join(tmpdir(), 'license-scan-'))
+  try {
+    mkdirSync(join(dir, '.github'))
+    if (config !== null) writeFileSync(join(dir, '.github/licensing.yaml'), config)
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: [{ name: 'x/y', version: '1', license: [license] }] }))
+    const env = { PATH: process.env.PATH, GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: join(dir, 'summary.md') }
+    const { status, stdout } = spawnSync(process.execPath, [fileURLToPath(new URL('main.mjs', import.meta.url))], { cwd: dir, env, encoding: 'utf8' })
+    return { status, stdout }
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+}
+
+test('the action: exit code and message', () => {
+  assert.equal(run(example, 'MIT').status, 0)
+
+  const gpl = run(example, 'GPL-3.0-only')
+  assert.equal(gpl.status, 1)
+  assert.match(gpl.stdout, /^::error file=composer\.lock,title=License denied::x\/y 1/m)
+
+  const unknownLicense = run(example.replace('fail-on: [denied, unresolved]', 'fail-on: [denied]'), 'Foo-1.0')
+  assert.equal(unknownLicense.status, 0)
+  assert.match(unknownLicense.stdout, /^::warning /m)
+
+  const bought = `${example.replace('purchases: []', '')}\npurchases:\n  - packages: ["x/*"]\n    reference: INV-1\n    expires: 2999-12-31\n`
+  assert.equal(run(bought, 'proprietary').status, 0)
+
+  for (const [config, message] of [
+    [null, /licensing\.yaml is missing/],
+    [example.replace('fail-on:', 'failon:'), /unknown key/],
+    [example.replace('version: 1', 'version: 2'), /policy\.version/],
+    [`${example}\nversion: 1\n`, /duplicate/i],
+  ]) {
+    const broken = run(config, 'MIT')
+    assert.equal(broken.status, 2)
+    assert.match(broken.stdout, message)
+  }
+})

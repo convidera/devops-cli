@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": ".github/licensing.yaml: license policy of a repository",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "company", "project", "fail-on"],
+  "properties": {
+    "version": { "description": "Version of this file format.", "enum": [1] },
+    "company": {
+      "description": "Facts about the company that uses the dependencies. null = not known; terms that depend on it stay unresolved. Only compared with thresholds, never printed: a rounded value on the right side of the thresholds is enough.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["annual-revenue-usd", "employees", "developers", "outside-funding-usd", "public-sector"],
+      "properties": {
+        "annual-revenue-usd": { "description": "Annual gross revenue in USD (non-profits: annual budget), including a controlling company and everything it controls.", "type": ["number", "null"], "minimum": 0 },
+        "employees": { "description": "All employees.", "type": ["integer", "null"], "minimum": 0 },
+        "developers": { "description": "All developers of the company, not only those of this project.", "type": ["integer", "null"], "minimum": 0 },
+        "outside-funding-usd": { "description": "Outside capital (venture capital, private equity) ever received, in USD.", "type": ["number", "null"], "minimum": 0 },
+        "public-sector": { "description": "Public body, government-funded organisation, university or school.", "type": ["boolean", "null"] }
+      }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commercial", "developers", "delivery"],
+      "properties": {
+        "commercial": { "description": "Commercial use, including paid client work.", "type": ["boolean", "null"] },
+        "developers": { "description": "Developers who work on this project, compared with purchased seats.", "type": ["integer", "null"], "minimum": 0 },
+        "delivery": { "description": "distributed: others receive the code (client handover, browser code, app, on-premise). hosted: it only runs on our servers for outside users. internal: only our own staff uses it.", "enum": ["distributed", "hosted", "internal"] },
+        "delivery-by-lockfile": { "description": "Delivery of single lock files, for example backend/composer.lock: hosted.", "type": "object", "additionalProperties": { "enum": ["distributed", "hosted", "internal"] } }
+      }
+    },
+    "fail-on": { "description": "Results that fail the check. denied: breaks the policy. unresolved: cannot be decided (missing fact, unknown license, no purchase recorded).", "type": "array", "items": { "enum": ["denied", "unresolved"] } },
+    "allow-licenses": { "description": "SPDX ids that are always allowed.", "type": "array", "items": { "type": "string" } },
+    "deny-licenses": { "description": "SPDX ids that are always denied.", "type": "array", "items": { "type": "string" } },
+    "purchases": {
+      "description": "Commercial licenses the company bought. Never put a license key here.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["packages", "reference"],
+        "properties": {
+          "packages": { "description": "Package names, * as wildcard.", "type": "array", "items": { "type": "string" } },
+          "reference": { "description": "Where the proof is (invoice or contract number).", "type": "string", "pattern": "\\S" },
+          "seats": { "description": "Purchased developer seats.", "type": ["integer", "null"], "minimum": 0 },
+          "expires": { "description": "Last valid day; leave out for a perpetual license.", "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+        }
+      }
+    },
+    "exceptions": {
+      "description": "Reviewed packages that are allowed despite the policy.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["packages", "reason", "approved-by"],
+        "properties": {
+          "packages": { "description": "name or name@version, * as wildcard.", "type": "array", "items": { "type": "string" } },
+          "reason": { "type": "string", "pattern": "\\S" },
+          "approved-by": { "type": "string", "pattern": "\\S" },
+          "expires": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+        }
+      }
+    },
+    "ignore-paths": { "description": "Directories whose lock files are not scanned.", "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,0 +1,1 @@
+`js-yaml.mjs` is the unmodified `dist/js-yaml.mjs` of js-yaml 5.6.2 from npm (MIT, see `LICENSE`). It is committed because a JavaScript action runs without an install step. Dependabot does not update it: replace the file by hand.
