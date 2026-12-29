@@ -398,6 +398,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
+      # Only with the .agent-secrets/ opt-in (step 9). The secret holds the private key of that store.
+      # - name: Reveal .agent-secrets
+      #   uses: convidera/devops-cli/.github/actions/git-secret-reveal@v0.7.0
+      #   env:
+      #     SECRETS_DIR: .agent-secrets
+      #     SECRETS_EXTENSION: .agent.secret
+      #   with:
+      #     gpg-key: ${{ secrets.AGENT_SECRET_GPG_KEY }}
+
       - name: Prepare agent environment
         run: devops agents init && devops agents wait --timeout 25m
 ```
