@@ -1,7 +1,7 @@
 // License scan: every Composer and npm lock file of the repository against its .github/licensing.yaml.
 // In CI an action (action.yml); locally `node <devops-cli>/.github/actions/license-scan/main.mjs` in the repository root.
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { normalizeLicense, parseComposer, parsePackageLock, parseYarn, publicNpmName } from './lockfiles.mjs'
 import { createPolicy, validate } from './policy.mjs'
 import { CORE_SCHEMA, load } from './third_party/js-yaml/js-yaml.mjs'
@@ -11,11 +11,31 @@ const DOCS = 'https://github.com/convidera/devops-cli/blob/main/docs/license-sca
 const SUPPORTED = ['composer.lock', 'package-lock.json', 'yarn.lock']
 const own = (file) => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
 
-function findLockfiles(ignore, dir = '.') {
+const NPM_LOCKFILES = ['package-lock.json', 'yarn.lock', 'npm-shrinkwrap.json', 'bun.lock', 'bun.lockb', 'pnpm-lock.yaml']
+const LOCKFILES_OF = { 'composer.json': ['composer.lock'], 'package.json': NPM_LOCKFILES }
+
+function findFiles(ignore, dir = '.') {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const path = join(dir, e.name)
-    if (e.isDirectory()) return ['node_modules', 'vendor', '.git'].includes(e.name) || ignore.includes(path) ? [] : findLockfiles(ignore, path)
-    return e.isFile() && [...SUPPORTED, ...UNSUPPORTED].includes(e.name) ? [path] : []
+    if (e.isDirectory()) return ['node_modules', 'vendor', '.git'].includes(e.name) || ignore.includes(path) ? [] : findFiles(ignore, path)
+    return e.isFile() ? [path] : []
+  })
+}
+
+/** Manifests with dependencies but no lock file next to them or above them (the root of a workspace). */
+function findUnlocked(files) {
+  const known = new Set(files)
+  return files.filter((path) => {
+    const names = LOCKFILES_OF[basename(path)]
+    if (!names) return false
+    for (let dir = dirname(path); ; dir = dirname(dir)) {
+      if (names.some((name) => known.has(join(dir, name)))) return false
+      if (dir === '.') break
+    }
+    const m = JSON.parse(readFileSync(path, 'utf8'))
+    const required = Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.optionalDependencies, ...m.require, ...m['require-dev'] })
+    // php and ext-* are platform requirements, not packages.
+    return required.some((name) => basename(path) === 'package.json' || name.includes('/'))
   })
 }
 
@@ -63,6 +83,7 @@ async function addNpmLicenses(packages) {
 
 const cell = (s) => String(s).replace(/[|\\`<>[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ')
 const annotation = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+const property = (s) => annotation(s).replace(/:/g, '%3A').replace(/,/g, '%2C')
 
 async function main() {
   const policyPath = process.env.INPUT_CONFIG || '.github/licensing.yaml'
@@ -73,16 +94,20 @@ async function main() {
   if (errors.length) throw new Error(`${policyPath} is not valid:\n${errors.join('\n')}`)
 
   const evaluate = createPolicy(policy, own('catalog.json'), new Date().toISOString().slice(0, 10))
-  const lockfiles = findLockfiles((policy['ignore-paths'] ?? []).map((p) => join(p, '.').replace(/\/$/, ''))).sort()
+  const files = findFiles((policy['ignore-paths'] ?? []).map((p) => join(p, '.').replace(/\/$/, ''))).sort()
+  const lockfiles = files.filter((path) => [...SUPPORTED, ...UNSUPPORTED].includes(basename(path)))
   const overrides = policy.project['delivery-by-lockfile'] ?? {}
   const stale = Object.keys(overrides).filter((path) => !lockfiles.includes(path))
   if (stale.length) throw new Error(`${policyPath}: delivery-by-lockfile names files that do not exist: ${stale.join(', ')}`)
 
   const findings = []
+  const notices = new Set()
   const scanned = []
+  for (const path of findUnlocked(files))
+    findings.push({ path, name: '(whole file)', version: '', license: '', status: 'unresolved', reason: 'it has dependencies but no lock file' })
   const rows = []
   for (const path of lockfiles) {
-    if (UNSUPPORTED.some((name) => path.endsWith(name))) {
+    if (UNSUPPORTED.includes(basename(path))) {
       findings.push({ path, name: '(whole file)', version: '', license: '', status: 'unresolved', reason: 'this lock file format is not scanned' })
       continue
     }
@@ -94,6 +119,7 @@ async function main() {
   for (const { path, packages, delivery } of rows)
     for (const p of packages) {
       const rating = evaluate(p, delivery)
+      if (rating.notice) notices.add(rating.notice)
       if (rating.status !== 'allowed') findings.push({ path, ...p, ...rating })
     }
 
@@ -111,12 +137,14 @@ async function main() {
   for (const c of causes) {
     const text = `${c.names} [${c.license || 'no license'}]: ${c.reason}`
     const level = policy['fail-on'].includes(c.status) ? 'error' : 'warning'
-    console.log(process.env.GITHUB_ACTIONS ? `::${level} file=${c.path},title=License ${c.status}::${annotation(text)}` : `${c.status} ${c.path}: ${text}`)
+    console.log(process.env.GITHUB_ACTIONS ? `::${level} file=${property(c.path)},title=License ${c.status}::${annotation(text)}` : `${c.status} ${c.path}: ${text}`)
   }
+  for (const notice of notices) console.log(process.env.GITHUB_ACTIONS ? `::notice title=License obligation::${annotation(notice)}` : `notice ${notice}`)
   if (process.env.GITHUB_STEP_SUMMARY) {
     const table = causes.map((c) => `| ${[c.status, c.path, c.names, c.license || 'none', c.reason].map(cell).join(' | ')} |`)
     const lines = ['## License scan', '', headline, '']
     if (table.length) lines.push('| Result | Lock file | Packages | License | Why |', '| --- | --- | --- | --- | --- |', ...table, '', `Fix: replace the package, or complete \`${policyPath}\`.`)
+    if (notices.size) lines.push('', 'Obligations:', '', ...[...notices].map((n) => `- ${cell(n)}`))
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`)
   }
   if (failed) process.exitCode = 1

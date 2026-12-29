@@ -37,7 +37,9 @@ test('expressions: OR takes the best, AND the worst, AND binds stronger', () => 
   assert.equal(status({ license: 'MIT OR MIT AND GPL-2.0-only' }), 'allowed')
   assert.equal(status({ license: '(MIT OR MIT) AND GPL-2.0-only' }), 'denied')
   assert.equal(status({ license: 'GPL-2.0-only WITH Classpath-exception-2.0' }), 'allowed')
-  for (const bad of ['SEE LICENSE IN x', '(MIT', 'MIT OR', '']) assert.equal(evaluateExpression(bad, () => ({ status: 'allowed' })), null)
+  assert.equal(status({ license: 'Apache-2.0 WITH LLVM-exception' }), 'allowed')
+  assert.equal(status({ license: 'MIT WITH typo' }), 'unresolved')
+  for (const bad of ['MIT WITH AND', 'MIT WITH', 'SEE LICENSE IN x', '(MIT', 'MIT OR', '']) assert.equal(evaluateExpression(bad, () => ({ status: 'allowed' })), null)
 })
 
 test('unknown, missing, non-commercial and source-available licenses', () => {
@@ -67,6 +69,7 @@ test('purchases: seats and expiry; vendor terms beat the declared license', () =
   assert.equal(status(nova, buy({ expires: '2026-12-28' })), 'unresolved')
   assert.equal(status(nova, buy({ seats: 3 })), 'allowed')
   assert.equal(status(nova, buy({ seats: 2 })), 'denied')
+  assert.equal(status(nova, { ...buy({ seats: 9 }), project: { developers: null } }), 'unresolved')
 })
 
 test('exceptions and license lists', () => {
@@ -87,6 +90,8 @@ test('the policy schema rejects typos, wrong types and missing keys', () => {
   assert.equal(validate({ ...policy, company: { ...unknown, employees: '12' } }, schema).length, 1)
   assert.equal(validate({ ...policy, company: {} }, schema).length, 5)
   assert.equal(validate({ ...policy, purchases: [{ packages: ['x'], reference: ' ', expires: 'soon' }] }, schema).length, 2)
+  for (const [expires, errors] of [['2026-99-99', 1], ['2026-02-30', 1], ['2026-02-28', 0]])
+    assert.equal(validate({ ...policy, purchases: [{ packages: ['x'], reference: 'r', expires }] }, schema).length, errors, expires)
 })
 
 test('lock files', () => {
@@ -115,12 +120,16 @@ test('only public packages are looked up, aliases by their real name', () => {
 const example = readFileSync(new URL('licensing.example.yaml', import.meta.url), 'utf8')
 
 /** Runs the scan as the action does, in a repository with the given licensing.yaml and one Composer package. */
-function run(config, license) {
+function run(config, license, files = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'license-scan-'))
   try {
     mkdirSync(join(dir, '.github'))
     if (config !== null) writeFileSync(join(dir, '.github/licensing.yaml'), config)
     writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: [{ name: 'x/y', version: '1', license: [license] }] }))
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(join(dir, path, '..'), { recursive: true })
+      writeFileSync(join(dir, path), content)
+    }
     const env = { PATH: process.env.PATH, GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: join(dir, 'summary.md') }
     const { status, stdout } = spawnSync(process.execPath, [fileURLToPath(new URL('main.mjs', import.meta.url))], { cwd: dir, env, encoding: 'utf8' })
     return { status, stdout }
@@ -153,4 +162,33 @@ test('the action: exit code and message', () => {
     assert.equal(broken.status, 2)
     assert.match(broken.stdout, message)
   }
+})
+
+test('the action: a manifest without a lock file is unresolved', () => {
+  const manifest = JSON.stringify({ dependencies: { a: '1' } })
+  const missing = run(example, 'MIT', { 'web/package.json': manifest })
+  assert.equal(missing.status, 1)
+  assert.match(missing.stdout, /file=web\/package\.json.*no lock file/)
+  const workspace = { 'web/package.json': manifest, 'package-lock.json': '{"packages":{}}' }
+  assert.equal(run(example, 'MIT', workspace).status, 0)
+  assert.equal(run(example, 'MIT', { 'web/package.json': '{}', 'lib/composer.json': '{"require":{"php":"^8"}}' }).status, 0)
+})
+
+test('the action: paths cannot break out of the annotation', { skip: process.platform === 'win32' }, () => {
+  const { stdout } = run(example, 'MIT', { 'a,b:c\n::error::x/go.sum': '' })
+  assert.match(stdout, /file=a%2Cb%3Ac%0A%3A%3Aerror%3A%3Ax\/go\.sum,title/)
+  assert.doesNotMatch(stdout, /^::error::x/m)
+})
+
+test('the action: a free tier shows its obligation', () => {
+  const eligible = example
+    .replace('annual-revenue-usd: null', 'annual-revenue-usd: 1')
+    .replace('employees: null', 'employees: 1')
+    .replace('developers: null', 'developers: 1')
+    .replace('outside-funding-usd: null', 'outside-funding-usd: 0')
+    .replace('public-sector: null', 'public-sector: false')
+  const lock = { packages: { 'node_modules/primevue': { version: '5.0.0', license: 'SEE LICENSE IN LICENSE.md' } } }
+  const { status, stdout } = run(eligible, 'MIT', { 'package-lock.json': JSON.stringify(lock) })
+  assert.equal(status, 0)
+  assert.match(stdout, /^::notice .*license key, renewed every 12 months/m)
 })

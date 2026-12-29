@@ -2,6 +2,7 @@
 
 const RANK = { allowed: 0, unresolved: 1, denied: 2 }
 const result = (status, reason) => ({ status, reason })
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.startsWith(s) === true
 const best = (a, b) => (RANK[b.status] < RANK[a.status] ? b : a)
 const worst = (a, b) => (RANK[b.status] > RANK[a.status] ? b : a)
 
@@ -14,6 +15,7 @@ export function validate(value, schema, path = 'policy') {
   if (types.length && !types.some(matches)) return [`${path}: must be ${types.join(' or ')}`]
   if (schema.enum && !schema.enum.includes(value)) errors.push(`${path}: must be one of ${schema.enum.join(', ')}`)
   if (schema.pattern && !new RegExp(schema.pattern).test(value)) errors.push(`${path}: has the wrong format`)
+  if (schema.format === 'date' && !isDate(value)) errors.push(`${path}: must be a date (YYYY-MM-DD)`)
   if (typeof value === 'number' && value < schema.minimum) errors.push(`${path}: must be at least ${schema.minimum}`)
   if (typeOf(value) === 'array' && schema.items) value.forEach((v, i) => errors.push(...validate(v, schema.items, `${path}[${i}]`)))
   if (typeOf(value) === 'object') {
@@ -41,6 +43,11 @@ export function evaluateExpression(expression, judge) {
   const tokens = expression.match(/[()]|[^\s()]+/g) ?? []
   let i = 0
   const operator = (name) => tokens[i]?.toUpperCase() === name && ++i
+  const identifier = () => {
+    const id = tokens[i++]
+    if (!id || !/^[a-z0-9][a-z0-9.+:-]*$/i.test(id) || /^(and|or|with)$/i.test(id)) throw new SyntaxError()
+    return id
+  }
   const atom = () => {
     if (tokens[i] === '(') {
       i++
@@ -48,10 +55,8 @@ export function evaluateExpression(expression, judge) {
       if (tokens[i++] !== ')') throw new SyntaxError()
       return inner
     }
-    const id = tokens[i++]
-    if (!id || !/^[a-z0-9][a-z0-9.+:-]*$/i.test(id) || /^(and|or|with)$/i.test(id)) throw new SyntaxError()
-    const exception = operator('WITH') ? tokens[i++] : undefined
-    return judge(id, exception)
+    const id = identifier()
+    return judge(id, operator('WITH') ? identifier() : undefined)
   }
   const and = () => {
     let r = atom()
@@ -84,8 +89,12 @@ export function createPolicy(policy, catalog, today) {
     if (inList(policy['allow-licenses'], id)) return result('allowed', `${id} is on the allow list`)
     let category = categoryOf.get(baseId(id))
     if (!category) return result('unresolved', `unknown license ${id}`)
-    // These exceptions allow linking from code under any license.
-    if (category === 'strong-copyleft' && /^(Classpath-exception-2\.0|GCC-exception-3\.1)$/i.test(exception ?? '')) category = 'weak-copyleft'
+    if (exception) {
+      const { linking, other } = catalog.spdxExceptions
+      if (!listed([...linking, ...other], exception)) return result('unresolved', `unknown license exception ${exception}`)
+      // These exceptions allow linking from code under any license.
+      if (category === 'strong-copyleft' && listed(linking, exception)) category = 'weak-copyleft'
+    }
     if (category === 'source-available') return result('unresolved', `${id} restricts the use: read the terms, then record an exception or a purchase`)
     if (category === 'non-commercial') {
       if (project.commercial === null) return result('unresolved', `${id} forbids commercial use and project.commercial is not set`)
@@ -108,7 +117,7 @@ export function createPolicy(policy, catalog, today) {
     }
     if (broken.length) return result('denied', `not eligible for the ${name}: ${broken.join(', ')}; buy a license and record it in purchases (${terms.url})`)
     if (missing.length) return result('unresolved', `${name}: set company.${missing.join(', company.')} or record a purchase (${terms.url})`)
-    return result('allowed', `eligible for the ${name}; ${obligation}`)
+    return { ...result('allowed', `eligible for the ${name}`), notice: `${name}: ${obligation}` }
   }
 
   /** pkg: { name, version, license: string | null, dev: boolean, note?: string } */
@@ -121,7 +130,9 @@ export function createPolicy(policy, catalog, today) {
     const purchases = (policy.purchases ?? []).filter(covers)
     const purchase = purchases.find(valid)
     if (purchase) {
-      if (purchase.seats != null && project.developers !== null && purchase.seats < project.developers)
+      if (purchase.seats != null && project.developers === null)
+        return result('unresolved', `purchased license (${purchase.reference}) has a seat limit and project.developers is not set`)
+      if (purchase.seats != null && purchase.seats < project.developers)
         return result('denied', `purchased license (${purchase.reference}) has fewer seats than the project has developers`)
       return result('allowed', `purchased: ${purchase.reference}`)
     }

@@ -44,7 +44,7 @@
           "packages": { "description": "Package names, * as wildcard.", "type": "array", "items": { "type": "string" } },
           "reference": { "description": "Where the proof is (invoice or contract number).", "type": "string", "pattern": "\\S" },
           "seats": { "description": "Purchased developer seats.", "type": ["integer", "null"], "minimum": 0 },
-          "expires": { "description": "Last valid day; leave out for a perpetual license.", "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+          "expires": { "description": "Last valid day; leave out for a perpetual license.", "type": "string", "format": "date" }
         }
       }
     },
@@ -59,7 +59,7 @@
           "packages": { "description": "name or name@version, * as wildcard.", "type": "array", "items": { "type": "string" } },
           "reason": { "type": "string", "pattern": "\\S" },
           "approved-by": { "type": "string", "pattern": "\\S" },
-          "expires": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+          "expires": { "type": "string", "format": "date" }
         }
       }
     },

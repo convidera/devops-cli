@@ -7,6 +7,10 @@
     "non-commercial": ["CC-BY-NC-3.0", "CC-BY-NC-4.0", "CC-BY-NC-ND-4.0", "CC-BY-NC-SA-4.0", "PolyForm-Noncommercial-1.0.0"],
     "source-available": ["BUSL-1.1", "Elastic-2.0", "PolyForm-Small-Business-1.0.0", "SSPL-1.0"]
   },
+  "spdxExceptions": {
+    "linking": ["Classpath-exception-2.0", "GCC-exception-3.1"],
+    "other": ["Autoconf-exception-3.0", "Bison-exception-2.2", "Font-exception-2.0", "GCC-exception-2.0", "LLVM-exception", "OpenJDK-assembly-exception-1.0"]
+  },
   "deliveryAllows": {
     "distributed": ["permissive", "weak-copyleft"],
     "hosted": ["permissive", "weak-copyleft", "strong-copyleft"],

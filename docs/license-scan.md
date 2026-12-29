@@ -12,7 +12,7 @@ It reads the lock files and the public npm registry. It installs nothing and nee
 ```yaml
   license-scan:
     name: License scan
-    runs-on: gha-runners-convidera-tiny
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -22,7 +22,7 @@ It reads the lock files and the public npm registry. It installs nothing and nee
       - uses: convidera/devops-cli/.github/actions/license-scan@v0.7.0
 ```
 
-3. Make it part of the required check. With a path filter, run it for lock files, `package.json`, `.github/licensing.yaml` and the workflow.
+3. Make it part of the required check. With a path filter, run it for every lock file (also unsupported ones such as `go.sum`), `package.json`, `composer.json`, `.github/licensing.yaml` and the workflow.
 
 The result is in the job summary and in annotations. Locally, with Node 22 or newer and a clone of this repository, run this in the root of the project:
 
@@ -36,7 +36,7 @@ node ../devops-cli/.github/actions/license-scan/main.mjs
 |---|---|
 | allowed | The license fits the policy. Not listed. |
 | denied | Breaks the policy: GPL in delivered code, a free tier the company is too large for, too few seats. |
-| unresolved | Cannot be decided: a company fact is `null`, the license is unknown, no purchase is recorded, the lock file format is not supported. |
+| unresolved | Cannot be decided: a company fact is `null`, the license is unknown, no purchase is recorded, a purchase has a seat limit but `project.developers` is `null`, the lock file is missing or its format is not supported. |
 
 `fail-on` says which results fail the check. Use `[denied, unresolved]`. `[denied]` turns unresolved results into warnings, which helps when you introduce the scan in an existing repository.
 
@@ -88,7 +88,7 @@ Copyleft in development dependencies is allowed, because they are not delivered.
 
 ### Vendor terms
 
-`catalog.json` in the action holds the license categories and the terms a license id does not express: the PrimeUI Community License (revenue, employees, developers, funding, public sector), Scramble PRO and Laravel Nova. A new vendor with limits is a new entry there. Check the linked terms when they change and update `verified`.
+`catalog.json` in the action holds the license categories and the terms a license id does not express: the PrimeUI Community License (revenue, employees, developers, funding, public sector), Scramble PRO and Laravel Nova. A new vendor with limits is a new entry there. If a free tier has a duty the scan cannot check, such as a license key to renew, the job shows it as a notice. Check the linked terms when they change and update `verified`.
 
 ## Limits
 
