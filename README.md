@@ -272,3 +272,7 @@ test:
 ```
 
 devops's own status lines (`Running ...`, `=== [module] ===`, `Executing: ...`) go to stderr, so stdout carries only the command output (e.g. `devops agents tinker --execute=... > out.txt`). If stdout is closed early (`devops agents routes | head`), devops exits quietly with the command's exit code.
+
+## License
+
+[MIT](LICENSE). Bundled third-party code keeps its own license, see `.github/actions/license-scan/third_party/`.
